@@ -1,5 +1,6 @@
 // Room logic shared by the Socket.IO server (online rooms) and the in-browser LocalTransport (Play Solo).
 import { BANDANAS, MAX_PLAYERS, MODES, SIM_DT, SUBSTEPS, type ModeId } from './constants';
+import { MAP_IDS, type MapId } from './maps';
 import type { C2S, GameResult, RoomInfo, S2C } from './protocol';
 import { Sim, type Records } from './sim/Sim';
 
@@ -38,7 +39,8 @@ export function cleanName(n: unknown) {
 export class RoomCore {
   players = new Map<string, RoomPlayer>();
   host = '';
-  mode: ModeId = 'tram';
+  mode: ModeId = 'frenzy';
+  map: MapId = 'promenade';
   phase: 'lobby' | 'game' = 'lobby';
   sim: Sim | null = null;
   result: GameResult | null = null;
@@ -62,6 +64,7 @@ export class RoomCore {
       solo: this.solo,
       host: this.host,
       mode: this.mode,
+      map: this.map,
       phase: this.phase,
       players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, bandana: p.bandana, connected: p.connected })),
       result: this.result,
@@ -149,7 +152,7 @@ export class RoomCore {
   }
 
   private startGame() {
-    const sim = new Sim({ mode: this.mode, debug: this.opts.debug, records: this.opts.records });
+    const sim = new Sim({ mode: this.mode, map: this.map, debug: this.opts.debug, records: this.opts.records });
     sim.hostId = this.host;
     for (const p of this.players.values()) {
       sim.addPlayer(p.id, p.name, p.bandana);
@@ -188,6 +191,12 @@ export class RoomCore {
           this.broadcastRoom();
         }
         break;
+      case 'map':
+        if (isHost && (this.phase === 'lobby' || this.result) && (MAP_IDS as string[]).includes(data.map)) {
+          this.map = data.map;
+          this.broadcastRoom();
+        }
+        break;
       case 'start':
         if (isHost && this.phase === 'lobby') this.startGame();
         break;
@@ -215,10 +224,15 @@ export class RoomCore {
         sim?.reload(id);
         break;
       case 'swap':
-        sim?.swap(id, data.w);
+        sim?.swap(id, Number(data.s));
         break;
       case 'buy': {
         const err = sim?.buy(id, String(data.item));
+        if (err) this.out(id, 'err', { msg: err });
+        break;
+      }
+      case 'use': {
+        const err = sim?.use(id, String(data.id));
         if (err) this.out(id, 'err', { msg: err });
         break;
       }

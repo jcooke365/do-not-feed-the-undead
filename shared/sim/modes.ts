@@ -1,128 +1,24 @@
-// The four game modes. Each mode drives phases, spawning and objectives on top of the core Sim.
-import { scaleCount } from '../constants';
-import {
-  ARENAS, BATTERY_SPOTS, ENCLOSURES, GENERATORS, SPAWNS, TRAM_ZONE, pointBlocked, spawnPoint,
-} from '../map';
+// The classic game modes (Last Tram Out, Zoo Blackout, Boss Rush) plus the factory.
+// Feeding Frenzy, the flagship survival mode, lives in survival.ts.
+import { scaleCount, type ModeId } from '../constants';
+import { ARENAS, BATTERY_SPOTS, GENERATORS, TRAM_ZONE, spawnPoint } from '../map';
 import type { EnemyType, ModeData } from '../protocol';
+import { BaseMode, type Mode } from './modebase';
 import type { Enemy, Player, Sim } from './Sim';
-import type { ModeId } from '../constants';
+import { Survival } from './survival';
 
-export interface Mode {
-  start(): void;
-  tick(dt: number): void;
-  fill(md: ModeData): void;
-  onWipe(): void;
-  onKill?(e: Enemy, by: string): void;
-  placePlayer?(p: Player, i: number): void;
-  dropBattery?(p: Player): void;
-  debugSkip?(): void;
-  debug?(cmd: string, arg: any, id: string): void;
-}
+export type { Mode } from './modebase';
 
 export function createMode(id: ModeId, sim: Sim): Mode {
   switch (id) {
     case 'tram':
       return new LastTramOut(sim);
     case 'frenzy':
-      return new FeedingFrenzy(sim);
+      return new Survival(sim);
     case 'blackout':
       return new ZooBlackout(sim);
     case 'rush':
       return new BossRush(sim);
-  }
-}
-
-/** Queued spawner: feeds enemies in from spawn points, staying under a cap. */
-class Spawner {
-  queue: { type: EnemyType; hpMul: number }[] = [];
-  t = 0;
-  interval = 1;
-  points: [number, number][] = SPAWNS;
-  constructor(private sim: Sim) {}
-  add(type: EnemyType, n: number, hpMul = 1) {
-    for (let i = 0; i < n; i++) this.queue.push({ type, hpMul });
-  }
-  shuffle() {
-    const q = this.queue;
-    for (let i = q.length - 1; i > 0; i--) {
-      const j = Math.floor(this.sim.rand() * (i + 1));
-      [q[i], q[j]] = [q[j], q[i]];
-    }
-  }
-  tick(dt: number, cap: number) {
-    this.t -= dt;
-    if (this.t > 0 || !this.queue.length || this.sim.enemies.length >= cap) return;
-    this.t = this.interval;
-    const next = this.queue.shift()!;
-    const [x, z] = this.pickPoint();
-    this.sim.spawnEnemy(next.type, x, z, { hpMul: next.hpMul });
-  }
-  pickPoint(): [number, number] {
-    const ps = [...this.sim.players.values()].filter((p) => p.st === 'alive');
-    const far = this.points.filter(([x, z]) => ps.every((p) => Math.hypot(p.x - x, p.z - z) > 16));
-    const list = far.length ? far : this.points;
-    const [x, z] = list[Math.floor(this.sim.rand() * list.length)];
-    return [x + (this.sim.rand() - 0.5) * 3, z + (this.sim.rand() - 0.5) * 3];
-  }
-  get empty() {
-    return this.queue.length === 0;
-  }
-}
-
-abstract class BaseMode implements Mode {
-  spawner: Spawner;
-  next: (() => void) | null = null;
-  constructor(protected sim: Sim) {
-    this.spawner = new Spawner(sim);
-  }
-  abstract start(): void;
-  abstract tick(dt: number): void;
-  abstract fill(md: ModeData): void;
-  abstract onWipe(): void;
-
-  get n() {
-    return this.sim.playerCount;
-  }
-  cap() {
-    return Math.round(14 + 8 * (this.n - 1));
-  }
-  countdown(sec: number, then: () => void) {
-    this.sim.phase = 'countdown';
-    this.sim.phaseT = sec;
-    this.next = then;
-  }
-  intermission(sec: number, then: () => void) {
-    const s = this.sim;
-    s.phase = 'intermission';
-    s.phaseT = sec;
-    s.shopOpen = true;
-    s.ready.clear();
-    s.restoreTeam();
-    this.next = then;
-  }
-  /** Handles countdown + intermission timers. Returns true if the phase is a timer phase. */
-  tickTimers(dt: number) {
-    const s = this.sim;
-    if (s.phase !== 'countdown' && s.phase !== 'intermission') return false;
-    s.phaseT -= dt;
-    if (s.phase === 'intermission') {
-      const active = [...s.players.values()].filter((p) => p.connected);
-      if (active.length && active.every((p) => s.ready.has(p.id)) && s.phaseT > 3) s.phaseT = 3;
-    }
-    if (s.phaseT <= 0) {
-      s.shopOpen = false;
-      const f = this.next;
-      this.next = null;
-      f?.();
-    }
-    return true;
-  }
-  remaining() {
-    return this.sim.enemies.length + this.spawner.queue.length;
-  }
-  clearEnemies() {
-    this.sim.enemies.length = 0;
-    this.spawner.queue.length = 0;
   }
 }
 
@@ -200,7 +96,7 @@ class LastTramOut extends BaseMode {
       this.tramT -= dt;
       if (this.tramT <= 0) {
         this.tramSt = 'open';
-        s.open.add('door');
+        s.world.setOpen('door', true);
         s.events.push({ e: 'banner', text: 'DOORS OPEN!', sub: 'Get every surviving chimp aboard!' });
       }
       return;
@@ -285,149 +181,6 @@ class LastTramOut extends BaseMode {
   }
 }
 
-// ======================================================================= 2. Feeding Frenzy
-
-const TWISTS = [
-  { name: 'Penguin Stampede', desc: 'A huge waddle of penguins incoming!' },
-  { name: 'Fruit-Cart Sale', desc: 'Everything at the fruit cart is half price!' },
-  { name: 'Flamingo Fog', desc: 'Pink fog rolls in… listen for the hiss.' },
-  { name: 'Rhino Rush', desc: 'A crash of rhinos. Lure them into walls!' },
-  { name: 'Banana Rain', desc: 'Double Banana Bucks this wave!' },
-];
-
-class FeedingFrenzy extends BaseMode {
-  enc = 0;
-  votes = new Map<string, number>();
-  kills = 0;
-  completed = 0;
-  twist = '';
-  twistIdx = 0;
-
-  start() {
-    this.sim.events.push({ e: 'banner', text: 'FEEDING FRENZY', sub: 'Vote for an enclosure to defend!' });
-    this.intermission(15, () => this.startWave(1));
-  }
-  pickEnclosure() {
-    const tally = new Map<number, number>();
-    for (const v of this.votes.values()) tally.set(v, (tally.get(v) ?? 0) + 1);
-    if (!tally.size) return;
-    const top = Math.max(...tally.values());
-    const best = [...tally.entries()].filter(([, c]) => c === top).map(([e]) => e);
-    const hostVote = this.sim.hostId ? this.votes.get(this.sim.hostId) : undefined;
-    if (best.length > 1 && hostVote !== undefined && best.includes(hostVote)) this.enc = hostVote;
-    else if (!best.includes(this.enc)) this.enc = best[0];
-  }
-  spawnRing() {
-    const e = ENCLOSURES[this.enc];
-    const pts: [number, number][] = [];
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2;
-      for (const r of [28, 22, 34]) {
-        const x = e.x + Math.cos(a) * r,
-          z = e.z + Math.sin(a) * r;
-        if (Math.abs(x) < 66 && Math.abs(z) < 66 && !pointBlocked(x, z, 0.5, this.sim.open)) {
-          pts.push([x, z]);
-          break;
-        }
-      }
-    }
-    this.spawner.points = pts.length ? pts : SPAWNS;
-  }
-  startWave(n: number) {
-    const s = this.sim;
-    this.pickEnclosure();
-    this.spawnRing();
-    s.wave = n;
-    s.phase = 'wave';
-    s.priceMul = 1;
-    s.bucksMul = 1;
-    this.twist = '';
-    const sc = scaleCount(this.n);
-    const hpMul = 1 + 0.07 * (n - 1);
-    let pen = 6 + 2 * n,
-      fla = Math.floor((n - 1) * 1.5),
-      rhi = Math.max(0, Math.floor((n - 2) / 2));
-    this.spawner.interval = Math.max(0.3, 1.1 - n * 0.05) / sc;
-    if (n % 3 === 0) {
-      const t = TWISTS[this.twistIdx++ % TWISTS.length];
-      this.twist = t.name;
-      s.events.push({ e: 'banner', text: `TWIST: ${t.name.toUpperCase()}`, sub: t.desc });
-      if (t.name === 'Penguin Stampede') {
-        pen += 14;
-        this.spawner.interval = 0.25;
-      } else if (t.name === 'Fruit-Cart Sale') {
-        s.priceMul = 0.5;
-      } else if (t.name === 'Flamingo Fog') {
-        fla += 6;
-      } else if (t.name === 'Rhino Rush') {
-        rhi += 4;
-        pen = Math.round(pen / 2);
-      } else if (t.name === 'Banana Rain') s.bucksMul = 2;
-    } else s.events.push({ e: 'wave', n, text: `WAVE ${n}` });
-    this.spawner.add('penguin', Math.round(pen * sc), hpMul);
-    this.spawner.add('flamingo', Math.round(fla * sc), hpMul);
-    this.spawner.add('rhino', Math.round(rhi * sc), hpMul);
-    if (this.twist !== 'Penguin Stampede') this.spawner.shuffle();
-  }
-  tick(dt: number) {
-    const s = this.sim;
-    // the sale keeps the cart open during the wave too
-    if (s.phase === 'wave') s.shopOpen = this.twist === 'Fruit-Cart Sale';
-    if (this.tickTimers(dt)) return;
-    if (s.phase !== 'wave') return;
-    this.spawner.tick(dt, this.cap() + 4);
-    if (this.remaining() === 0) {
-      this.completed = s.wave;
-      s.award(50, `Wave ${s.wave} survived`);
-      const e = ENCLOSURES[this.enc];
-      const holders = [...s.players.values()].filter((p) => p.st === 'alive' && Math.hypot(p.x - e.x, p.z - e.z) < e.r + 4);
-      if (holders.length) s.award(25, `Held the ${e.name}`);
-      const keepSale = this.twist === 'Fruit-Cart Sale';
-      this.intermission(18, () => this.startWave(s.wave + 1));
-      if (keepSale) s.priceMul = 0.5;
-      else s.priceMul = 1;
-      s.bucksMul = 1;
-    }
-  }
-  score() {
-    return this.completed * 1000 + this.kills * 10;
-  }
-  onKill() {
-    this.kills++;
-  }
-  onWipe() {
-    const s = this.sim;
-    const score = this.score();
-    const n = s.startCount;
-    const prev = s.records?.get('frenzy', n) ?? null;
-    const best = s.records?.submit('frenzy', n, score) ?? false;
-    s.end(false, 'THE FRENZY IS OVER', [
-      `Waves survived: ${this.completed}`,
-      `Team eliminations: ${this.kills}`,
-      `Score: ${score.toLocaleString('en-US')}`,
-    ], { label: `Best score (${n}P)`, value: (best ? score : prev ?? score).toLocaleString('en-US'), isBest: best });
-  }
-  fill(md: ModeData) {
-    const s = this.sim;
-    const e = ENCLOSURES[this.enc];
-    if (s.phase === 'intermission') md.obj = `Vote where to defend! Wave ${s.wave + 1} in ${Math.ceil(s.phaseT)}s`;
-    else if (s.phase === 'wave') md.obj = `Wave ${s.wave} · Defend the ${e.name} · ${this.remaining()} left`;
-    else md.obj = 'Get ready!';
-    md.sub = `Score ${this.score().toLocaleString('en-US')}`;
-    const votes: Record<string, number> = {};
-    for (const [k, v] of this.votes) votes[k] = v;
-    md.frenzy = { enc: this.enc, votes, score: this.score(), kills: this.kills, twist: this.twist, nextTwist: 3 - (s.wave % 3) };
-  }
-  vote(id: string, enc: number) {
-    if (enc >= 0 && enc < ENCLOSURES.length) this.votes.set(id, enc);
-  }
-  debugSkip() {
-    const s = this.sim;
-    if (s.phase === 'wave') this.clearEnemies();
-    else s.phaseT = 0;
-  }
-}
-
 // ======================================================================= 3. Zoo Blackout
 
 class ZooBlackout extends BaseMode {
@@ -438,9 +191,7 @@ class ZooBlackout extends BaseMode {
 
   start() {
     const s = this.sim;
-    s.open.delete('g0');
-    s.open.delete('g1');
-    s.open.delete('g2');
+    for (const g of ['g0', 'g1', 'g2']) s.world.setOpen(g, false);
     const spots = [...BATTERY_SPOTS];
     for (let i = spots.length - 1; i > 0; i--) {
       const j = Math.floor(s.rand() * (i + 1));
@@ -493,7 +244,7 @@ class ZooBlackout extends BaseMode {
             b.used = true;
             b.carrier = null;
             p.carrying = -1;
-            s.open.add(g.gate);
+            s.world.setOpen(g.gate, true);
             this.light += 45;
             s.award(100, `${g.area} generator restored`);
             s.events.push({ e: 'gen', i, by: p.id });
@@ -680,4 +431,4 @@ export function fmtTime(ms: number) {
   return `${m}:${sec.toFixed(1).padStart(4, '0')}`;
 }
 
-export { LastTramOut, FeedingFrenzy, ZooBlackout, BossRush, spawnPoint };
+export { LastTramOut, ZooBlackout, BossRush, spawnPoint };

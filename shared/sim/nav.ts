@@ -1,114 +1,211 @@
-// Flow-field pathfinding over a 1 m grid covering the zoo. Multi-source BFS from every
-// living chimp; enemies step toward the neighbouring cell with the smallest distance.
-import { BOXES, CIRCLES, MAP_HALF, type GateId } from '../map';
+// Layered flow-field pathfinding. The map is a 1 m grid; every walkable surface at a cell
+// (ground, deck, bridge, tunnel floor, ramp) is a node. Neighbouring nodes connect when their
+// heights differ by less than a step and the way between them is not blocked by a wall.
+// A multi-source BFS from every living chimp gives each node a distance; enemies walk
+// toward the neighbouring node with the smallest distance on their own level.
+import type { World } from '../world/World';
 
 const CELL = 1;
-const N = (MAP_HALF * 2) / CELL; // 140
-const INFLATE = 0.7;
+const INFLATE = 0.6;
+const STEP = 0.75;
+const UNSET = 65535;
 
 export class NavGrid {
-  blocked = new Uint8Array(N * N);
-  dist = new Uint16Array(N * N);
-  private queue = new Int32Array(N * N);
-  private builtFor = '';
+  n = 0;
+  half = 0;
+  /** first node index for each cell, and count */
+  cellStart = new Int32Array(0);
+  cellCount = new Uint8Array(0);
+  nodeY = new Float32Array(0);
+  nodeCell = new Int32Array(0);
+  /** CSR adjacency */
+  adjStart = new Int32Array(0);
+  adj = new Int32Array(0);
+  adjDiag = new Uint8Array(0);
+  dist = new Uint16Array(0);
+  private queue = new Int32Array(0);
+  private builtFor = -1;
+  private builtWorld: World | null = null;
 
-  rebuild(open: ReadonlySet<GateId>) {
-    const key = [...open].sort().join(',');
-    if (key === this.builtFor) return;
-    this.builtFor = key;
-    const b = this.blocked;
-    b.fill(0);
+  rebuild(world: World) {
+    if (this.builtWorld === world && this.builtFor === world.version) return;
+    this.builtWorld = world;
+    this.builtFor = world.version;
+    const half = world.half;
+    const N = Math.round((half * 2) / CELL);
+    this.n = N;
+    this.half = half;
+    const cellStart = new Int32Array(N * N);
+    const cellCount = new Uint8Array(N * N);
+    const ys: number[] = [];
+    const cells: number[] = [];
     for (let iz = 0; iz < N; iz++) {
       for (let ix = 0; ix < N; ix++) {
-        const x = -MAP_HALF + (ix + 0.5) * CELL;
-        const z = -MAP_HALF + (iz + 0.5) * CELL;
-        if (solid(x, z, open)) b[iz * N + ix] = 1;
+        const c = iz * N + ix;
+        const x = -half + (ix + 0.5) * CELL;
+        const z = -half + (iz + 0.5) * CELL;
+        cellStart[c] = ys.length;
+        for (const y of world.surfacesAt(x, z)) {
+          if (blocked(world, x, z, y)) continue;
+          ys.push(y);
+          cells.push(c);
+          cellCount[c]++;
+        }
       }
     }
+    const M = ys.length;
+    const nodeY = Float32Array.from(ys);
+    const nodeCell = Int32Array.from(cells);
+    const adjStart = new Int32Array(M + 1);
+    const adjL: number[] = [];
+    const diag: number[] = [];
+    for (let i = 0; i < M; i++) {
+      adjStart[i] = adjL.length;
+      const c = nodeCell[i];
+      const cx = c % N,
+        cz = (c / N) | 0;
+      const y = nodeY[i];
+      for (let oz = -1; oz <= 1; oz++) {
+        for (let ox = -1; ox <= 1; ox++) {
+          if (!ox && !oz) continue;
+          const nx = cx + ox,
+            nz = cz + oz;
+          if (nx < 0 || nz < 0 || nx >= N || nz >= N) continue;
+          const nc = nz * N + nx;
+          for (let k = 0; k < cellCount[nc]; k++) {
+            const j = cellStart[nc] + k;
+            if (Math.abs(nodeY[j] - y) > STEP) continue;
+            if (ox && oz) {
+              // no corner cutting: both orthogonal cells need a node at this height
+              if (!hasNode(cz * N + nx, y) || !hasNode(nz * N + cx, y)) continue;
+            }
+            adjL.push(j);
+            diag.push(ox && oz ? 1 : 0);
+          }
+        }
+      }
+    }
+    adjStart[M] = adjL.length;
+    function hasNode(cc: number, y: number) {
+      for (let k = 0; k < cellCount[cc]; k++) if (Math.abs(nodeY[cellStart[cc] + k] - y) <= STEP) return true;
+      return false;
+    }
+    this.cellStart = cellStart;
+    this.cellCount = cellCount;
+    this.nodeY = nodeY;
+    this.nodeCell = nodeCell;
+    this.adjStart = adjStart;
+    this.adj = Int32Array.from(adjL);
+    this.adjDiag = Uint8Array.from(diag);
+    this.dist = new Uint16Array(M).fill(UNSET);
+    this.queue = new Int32Array(M);
+  }
+
+  cellOf(x: number, z: number) {
+    const N = this.n;
+    const ix = Math.floor((x + this.half) / CELL);
+    const iz = Math.floor((z + this.half) / CELL);
+    if (ix < 0 || iz < 0 || ix >= N || iz >= N) return -1;
+    return iz * N + ix;
+  }
+
+  /** node at (x,z) whose height is closest to y (within 2.5 m) */
+  nodeAt(x: number, z: number, y: number) {
+    const c = this.cellOf(x, z);
+    if (c < 0) return -1;
+    let best = -1,
+      bd = 2.5;
+    for (let k = 0; k < this.cellCount[c]; k++) {
+      const j = this.cellStart[c] + k;
+      const d = Math.abs(this.nodeY[j] - y);
+      if (d < bd) {
+        bd = d;
+        best = j;
+      }
+    }
+    if (best >= 0) return best;
+    // standing right next to a wall: try the neighbours
+    const N = this.n;
+    const cx = c % N,
+      cz = (c / N) | 0;
+    for (let oz = -1; oz <= 1; oz++)
+      for (let ox = -1; ox <= 1; ox++) {
+        const nx = cx + ox,
+          nz = cz + oz;
+        if (nx < 0 || nz < 0 || nx >= N || nz >= N) continue;
+        const nc = nz * N + nx;
+        for (let k = 0; k < this.cellCount[nc]; k++) {
+          const j = this.cellStart[nc] + k;
+          if (Math.abs(this.nodeY[j] - y) < 1.2) return j;
+        }
+      }
+    return -1;
   }
 
   /** BFS from the given world points. */
-  compute(sources: { x: number; z: number }[]) {
+  compute(sources: { x: number; y: number; z: number }[]) {
     const d = this.dist;
-    d.fill(65535);
+    d.fill(UNSET);
     const q = this.queue;
     let head = 0,
       tail = 0;
     for (const s of sources) {
-      const c = cellOf(s.x, s.z);
-      if (c < 0) continue;
-      if (d[c] !== 0) {
-        d[c] = 0;
-        q[tail++] = c;
-      }
+      const nd = this.nodeAt(s.x, s.z, s.y);
+      if (nd < 0 || d[nd] === 0) continue;
+      d[nd] = 0;
+      q[tail++] = nd;
     }
-    const b = this.blocked;
+    const as = this.adjStart,
+      adj = this.adj;
     while (head < tail) {
       const c = q[head++];
-      const cx = c % N,
-        cz = (c / N) | 0;
-      const nd = d[c] + 1;
-      if (cx > 0) visit(c - 1);
-      if (cx < N - 1) visit(c + 1);
-      if (cz > 0) visit(c - N);
-      if (cz < N - 1) visit(c + N);
-      function visit(n: number) {
-        if (b[n] || d[n] <= nd) return;
-        d[n] = nd;
-        q[tail++] = n;
-      }
-    }
-  }
-
-  /** Direction (unit vector) to walk from (x,z), or null if no path info. */
-  dir(x: number, z: number): { x: number; z: number } | null {
-    const c = cellOf(x, z);
-    if (c < 0) return null;
-    const d = this.dist;
-    const cx = c % N,
-      cz = (c / N) | 0;
-    let best = d[c];
-    let bx = 0,
-      bz = 0;
-    for (let oz = -1; oz <= 1; oz++) {
-      for (let ox = -1; ox <= 1; ox++) {
-        if (!ox && !oz) continue;
-        const nx = cx + ox,
-          nz = cz + oz;
-        if (nx < 0 || nz < 0 || nx >= N || nz >= N) continue;
-        const n = nz * N + nx;
-        if (this.blocked[n]) continue;
-        // no corner cutting
-        if (ox && oz && (this.blocked[cz * N + nx] || this.blocked[nz * N + cx])) continue;
-        const v = d[n] + (ox && oz ? 0.4 : 0);
-        if (v < best) {
-          best = v;
-          bx = ox;
-          bz = oz;
+      const v = d[c] + 1;
+      for (let k = as[c]; k < as[c + 1]; k++) {
+        const nb = adj[k];
+        if (d[nb] > v) {
+          d[nb] = v;
+          q[tail++] = nb;
         }
       }
     }
-    if (!bx && !bz) return null;
-    const l = Math.hypot(bx, bz);
-    return { x: bx / l, z: bz / l };
+  }
+
+  /** Distance (in cells) from the nearest chimp, or Infinity. */
+  distAt(x: number, z: number, y: number) {
+    const nd = this.nodeAt(x, z, y);
+    if (nd < 0 || this.dist[nd] === UNSET) return Infinity;
+    return this.dist[nd];
+  }
+
+  /** Direction (unit vector) to walk from (x,y,z), or null if no path info. */
+  dir(x: number, z: number, y = 0): { x: number; z: number } | null {
+    const nd = this.nodeAt(x, z, y);
+    if (nd < 0) return null;
+    const d = this.dist;
+    let best = d[nd],
+      bn = -1;
+    for (let k = this.adjStart[nd]; k < this.adjStart[nd + 1]; k++) {
+      const nb = this.adj[k];
+      const v = d[nb] + (this.adjDiag[k] ? 0.4 : 0);
+      if (v < best) {
+        best = v;
+        bn = nb;
+      }
+    }
+    if (bn < 0) return null;
+    const N = this.n;
+    const c = this.nodeCell[bn];
+    const tx = -this.half + ((c % N) + 0.5) * CELL;
+    const tz = -this.half + (((c / N) | 0) + 0.5) * CELL;
+    const dx = tx - x,
+      dz = tz - z;
+    const l = Math.hypot(dx, dz);
+    if (l < 1e-3) return null;
+    return { x: dx / l, z: dz / l };
   }
 }
 
-function cellOf(x: number, z: number) {
-  const ix = Math.floor((x + MAP_HALF) / CELL);
-  const iz = Math.floor((z + MAP_HALF) / CELL);
-  if (ix < 0 || iz < 0 || ix >= N || iz >= N) return -1;
-  return iz * N + ix;
-}
-
-function solid(x: number, z: number, open: ReadonlySet<GateId>) {
-  for (const b of BOXES) {
-    if (b.gate && open.has(b.gate)) continue;
-    if (x > b.minX - INFLATE && x < b.maxX + INFLATE && z > b.minZ - INFLATE && z < b.maxZ + INFLATE) return true;
-  }
-  for (const c of CIRCLES) {
-    const r = c.r + INFLATE;
-    if ((x - c.x) ** 2 + (z - c.z) ** 2 < r * r) return true;
-  }
-  return false;
+function blocked(world: World, x: number, z: number, y: number) {
+  const r = world.resolveCircle(x, z, INFLATE, y + 0.1, 1.2);
+  return r.hit && Math.hypot(r.x - x, r.z - z) > 0.05;
 }
