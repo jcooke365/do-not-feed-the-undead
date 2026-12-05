@@ -2,8 +2,10 @@
 
 A co-op first-person banana shooter for phone and desktop browsers. You're a chimp; the zoo animals are zombies. 1–4 players, four modes, invite friends with a text message.
 
-- **Modes:** Last Tram Out · Feeding Frenzy · Zoo Blackout · Boss Rush (every mode works solo)
-- **Weapons:** Banana Blaster (twin peel → 3-way spread), Bananarang (hits out *and* back, strafe to steer, piercing upgrades), Peel Popper (peels trip charges, upgrades leave slow puddles)
+- **Feeding Frenzy (flagship):** endless round-based survival on three maps the host picks in the lobby: **Midnight Promenade**, **Glasshouse After Dark** and **Polar Pier**. Earn your own Banana Bucks, pool them into gates, buy weapons at kiosks, roll the Mystery Produce Crate, restore power, upgrade at the Ripening Press, drink perks. A trader break with ready-up follows each round; an elite arrives every 5th round and each map's boss every 10th.
+- **Classic modes:** Last Tram Out · Zoo Blackout · Boss Rush (every mode works solo)
+- **13 fruit weapons**, two carried at once, each with its own first-person model, sound, reload and a Ripened upgrade that changes how it behaves
+- **Zombie zoo:** penguins, flamingos, rhinos, hyenas, tortoises (shield the penguins behind them), howler monkeys (call reinforcements unless interrupted), elites (Penguin King, Armored Rhino, Howler Alpha) and bosses (Zombie Elephant, Strangler Python, Walrus Warlord)
 - **Stack:** Three.js + TypeScript + Vite client, Node + Express + Socket.IO server, one shared simulation (`shared/sim`) that runs on the server for online rooms and in the page for solo
 - No asset files: every model, texture and sound is generated in code
 
@@ -29,10 +31,11 @@ npm run dev
 ### Tests
 
 ```bash
-npm test               # 23 headless simulation tests (vitest)
+npm test               # 56 headless simulation tests (vitest)
 npm run build          # needed before the browser suites
 npm run test:e2e       # two independent Chromium browsers play together through all 4 modes
-npm run test:devices   # 11 phone/tablet profiles, portrait + landscape, real touch input
+npm run test:devices   # 11 phone/tablet profiles, portrait + landscape, real touch input in a busy round
+node tests/e2e/shots.mjs  # one in-game screenshot per map + a throttled fps probe (tests/e2e/out/maps/)
 ```
 
 The browser suites use Playwright's Chromium (`npx playwright install chromium` if you don't have it). They start their own server with `DEBUG_TOOLS=1` on ports 3107/3108. Screenshots land in `tests/e2e/out/`.
@@ -73,21 +76,24 @@ All options give HTTPS, which phones need for full-screen and audio unlocking. W
 | Var | Default | Meaning |
 | --- | --- | --- |
 | `PORT` | `3000` | HTTP + Socket.IO port |
-| `RECORDS_FILE` | `server/records.json` | where fastest Boss Rush clears / best Frenzy scores are saved |
+| `RECORDS_FILE` | `server/records.json` | where fastest Boss Rush clears / best Feeding Frenzy round per map are saved |
 | `DEBUG_TOOLS` | off | `1` enables test/debug commands (skip wave, god mode…). **Never enable in public deployments.** |
 
 ## How to play
 - **Phone:** left thumb moves (floating stick), swipe the right side to look. Hold 🍌 FIRE and drag it to aim while shooting. Jump / swap / peel (reload) by your right thumb. Landscape is best; portrait works. Settings: sensitivity, auto-fire, aim assist, invert, graphics quality, mute.
-- **Desktop:** click to lock the mouse, WASD, Space jump, Q or 1–3 swap, R reload, B fruit cart (between waves). Mute is the 🔊 button, always on screen.
+- **Desktop:** click to lock the mouse, WASD, Space jump, Q / mouse wheel / 1–2 swap, R reload, E (or F) USE. Mute is the 🔊 button, always on screen.
+- **USE:** walk up to a barricade, kiosk, the Fruit Cart, the crate, the Press, a perk stand or the power switch: a prompt shows the price and what it does. Hold USE at a gate to keep chipping in (on phones the ✋ USE button appears when something is in reach).
 - **Learn the tells:** penguins crouch and wobble, then slide straight (sidestep). Flamingos pull their heads back before spitting. Rhinos scrape a hoof and show a red lane; dodge so they hit a wall and get stunned. The elephant rears up; jump the shockwave.
-- **Teamwork:** stand next to a downed chimp for 3 s to revive. Every elimination pays Banana Bucks to the whole team. Buy upgrades at the fruit cart between waves.
+- **Teamwork:** stand next to a downed chimp for 3 s to revive. In Feeding Frenzy, Bucks are per player and support pays too (assists, revives, healing with the Smoothie Sprayer, frost shatters). Gate prices are pooled.
 - **Reconnect:** if your phone locks or you switch apps, reopen the page within 90 s and you're back in your slot.
 
 ## Project layout
 ```
-shared/      constants, map/colliders, weapons, protocol, room logic
-shared/sim/  simulation: enemies & AI, projectiles, economy, revives, the 4 modes
+shared/      constants, weapons, protocol, room logic
+shared/maps/ the three MapDefs (geometry, zones, gates, entrances, kiosks, secrets)
+shared/world/ layered collision (floors, ramps, bridges, gates)
+shared/sim/  simulation: enemies & AI, projectiles, economy, revives, survival rounds, classic modes
 server/      Express + Socket.IO host, records
-client/      index.html, src/ (game, render, input, ui, audio, net)
+client/      index.html, src/ (game, render [mapview + per-map themes loaded on demand], input, ui, audio, net)
 tests/       sim/ (vitest), e2e/ (Playwright: run.mjs two-player, devices.mjs)
 ```

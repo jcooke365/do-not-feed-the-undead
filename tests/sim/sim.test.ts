@@ -910,3 +910,19 @@ describe('classic modes still run to completion', () => {
     expect(r.armor).toBeLessThan(3);
   });
 });
+
+describe('map starts', () => {
+  it('every survival start position is free to move from on every map', async () => {
+    const { MAPS } = await import('../../shared/maps');
+    const { World } = await import('../../shared/world/World');
+    for (const def of Object.values(MAPS)) {
+      const w = new World(def, 'survival');
+      for (const s of def.starts) {
+        for (const [dx, dz] of [[0, -0.3], [0, 0.3], [0.3, 0], [-0.3, 0]]) {
+          const r = w.resolveCircle(s.x + dx, s.z + dz, 0.45, s.y + 0.05, 1.5);
+          expect(r.hit, `${def.id} start ${s.x},${s.z} blocked moving ${dx},${dz}`).toBe(false);
+        }
+      }
+    }
+  });
+});

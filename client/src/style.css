@@ -170,9 +170,9 @@ button.link { background: none; border: none; color: #c9b8ff; text-decoration: u
 #prompt .pp { color: var(--yellow); font-weight: 900; margin-left: 4px; }
 #prompt .pp.poor { color: #ff6b6b; }
 #prompt .pe { font-size: 12px; opacity: 0.85; margin-top: 3px; line-height: 1.25; }
-#prompt .pool { position: relative; height: 16px; margin-top: 5px; border-radius: 8px; background: rgba(255,255,255,0.15); overflow: hidden; }
+#prompt .pool { position: relative; height: 18px; margin-top: 5px; border-radius: 8px; background: rgba(255,255,255,0.15); overflow: hidden; }
 #prompt .pool i { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg,#ffb300,#ffd23f); }
-#prompt .pool span { position: relative; font-size: 11px; font-weight: 800; line-height: 16px; color: #fff; text-shadow: 0 1px 2px #000; }
+#prompt .pool span { position: relative; font-size: 11px; font-weight: 800; line-height: 18px; color: #fff; text-shadow: 0 1px 2px #000; }
 #round { display: none; font-size: 40px; font-weight: 900; line-height: 1; color: #ff4d4d; text-shadow: 0 3px 0 #6b0000, 0 0 14px rgba(255,0,0,0.45); font-family: Georgia, 'Times New Roman', serif; margin-bottom: 4px; }
 #round.pop { animation: pop 0.6s; }
 #armor { display: none; height: 6px; margin-top: 3px; border-radius: 3px; background: rgba(0,0,0,0.5); overflow: hidden; }
@@ -247,7 +247,11 @@ body.touch #slots { left: calc(12px + var(--sal)); transform: none; bottom: calc
 body.touch .slot { min-width: 0; padding: 3px 8px 3px 4px; }
 body.touch .slot:not(.sel) .ammo, body.touch .slot.empty { display: none; }
 #btn-use { display: none; right: calc(30px + var(--fire) + var(--sar)); bottom: calc(26px + var(--btn) + var(--sab)); width: calc(var(--btn) * 1.15); height: calc(var(--btn) * 1.15); background: rgba(157,255,59,0.45); border-color: #9dff3b; }
-body.touch #prompt { bottom: calc(30% + var(--sab)); }
+body.touch #prompt { bottom: auto; top: calc(54px + var(--sat)); width: min(320px, 44vw); padding: 5px 8px; border-radius: 12px; }
+body.touch #prompt .pt { font-size: 13px; }
+body.touch #prompt .pa { font-size: 12px; }
+body.touch #prompt .pe { font-size: 11px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+body.touch .slot .nm { max-width: 92px; overflow: hidden; text-overflow: ellipsis; }
 body:not(.touch) #touch-hint, body:not(.touch) .tbtn { display: none !important; }
 
 /* ---------- modals ---------- */
@@ -307,6 +311,9 @@ body.portrait.touch.ingame #rotate-hint.on { display: block; }
   #team { position: absolute; right: 52px; top: 58px; width: 120px; }
   #feed { top: calc(240px + var(--sat)); width: 60vw; font-size: 12px; }
   #tram-panel { top: calc(150px + var(--sat)); }
+  body.touch #prompt { top: calc(50% + 28px); width: 80vw; }
+  body.touch #slots { bottom: calc(66px + var(--sab)); }
+  body.touch #prompt .pe { display: none; }
 }
 /* short landscape phones */
 @media (max-height: 430px) and (orientation: landscape) {
@@ -314,6 +321,8 @@ body.portrait.touch.ingame #rotate-hint.on { display: block; }
   #minimap { width: 104px; height: 104px; }
   #feed { top: calc(212px + var(--sat)); }
   #round { font-size: 26px; }
+  body.touch #prompt .pe { display: none; }
+  body.touch #prompt { top: calc(48px + var(--sat)); }
   .title-card, .lobby-card { padding: 12px; }
   h1 .t1 { font-size: 28px; } h1 .t2 { font-size: 34px; }
   .tag { margin: 4px 0 6px; font-size: 13px; }

@@ -84,7 +84,7 @@ const trees: [number, number][] = [
   [36, 20], [-45, 30], [50, 34], [-5, -26],
 ];
 for (const [x, z] of trees) m.circ(x, z, 0.8, 'tree', 6);
-m.box(-6, -3, 9, 10, 'prop', 0.6, { tag: 'bench' });
+m.box(-10, -7, 9, 10, 'prop', 0.6, { tag: 'bench' });
 m.box(3, 6, -10, -9, 'prop', 0.6, { tag: 'bench' });
 m.box(-10, -9, -6, -3, 'prop', 0.6, { tag: 'bench' });
 

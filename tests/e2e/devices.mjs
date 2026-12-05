@@ -74,8 +74,16 @@ async function runDevice(browser, name) {
   checks.loadMs = Date.now() - t0;
   const slug = name.replace(/[^a-z0-9]+/gi, '-').toLowerCase();
   await page.screenshot({ path: `${OUT}/${slug}-title.png` });
-    await page.tap('#b-solo');
+  await page.tap('#b-solo');
   await page.waitForSelector('#b-start', { state: 'visible' });
+  await page.tap('#modes [data-mode="frenzy"]');
+  await page.waitForSelector('#maps [data-map="promenade"]', { state: 'visible' });
+  await sleep(200);
+  await page.screenshot({ path: `${OUT}/${slug}-lobby.png` });
+  checks.mapPicker = await page.evaluate(() => {
+    const r = document.querySelectorAll('#maps .mapc');
+    return r.length === 3 || `${r.length} maps`;
+  });
   await page.tap('#b-start');
   await page.waitForSelector('#hud:not(.hidden)');
   await page.waitForFunction(() => window.__dnftu.state().phase === 'wave' || window.__dnftu.state().phase === 'countdown', null, { timeout: 15000 });
@@ -173,12 +181,88 @@ async function runDevice(browser, name) {
   checks.draws = st.draws;
   checks.dpr = await page.evaluate(() => window.__dnftu.game.renderer.getPixelRatio());
 
-  // shop sheet fits on screen (the cart opens between waves)
-  await page.evaluate(() => window.__dnftu.send('debug', { cmd: 'skip' }));
-  await page.waitForFunction(() => window.__dnftu.state().phase === 'intermission', null, { timeout: 8000 });
-  await page.evaluate(() => document.getElementById('btn-shop-top').click());
+  // ---- busy round: three thumbs at once (stick + look + FIRE held) with enemies around
+  await page.evaluate(() => {
+    const d = (c, a) => window.__dnftu.send('debug', { cmd: c, arg: a });
+    d('tp', { x: 0, z: 14 });
+    for (let i = 0; i < 6; i++) d('spawn', { type: i % 2 ? 'hyena' : 'penguin', x: -8 + i * 3, z: -14 });
+  });
+  await sleep(700);
+  const b0 = await page.evaluate(() => ({ x: window.__dnftu.game.x, z: window.__dnftu.game.z, yaw: window.__dnftu.game.yaw, f: (window.__fires = 0) }));
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: vw * 0.18, y: vh * 0.75, id: 11 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: vw * 0.18 + 50, y: vh * 0.75, id: 11 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: vw * 0.18 + 50, y: vh * 0.75, id: 11 }, { x: fx, y: fy, id: 12 }] });
+  for (let i = 1; i <= 12; i++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: vw * 0.18 + 50, y: vh * 0.75, id: 11 }, { x: fx - i * 6, y: fy - i, id: 12 }] });
+    await sleep(70);
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  const b1 = await page.evaluate(() => ({ x: window.__dnftu.game.x, z: window.__dnftu.game.z, yaw: window.__dnftu.game.yaw, f: window.__fires, en: window.__dnftu.state().enemies.length }));
+  const moved = Math.hypot(b1.x - b0.x, b1.z - b0.z);
+  checks.moveAimFireTogether = (moved > 0.4 && Math.abs(b1.yaw - b0.yaw) > 0.05 && b1.f >= 2) || `moved ${moved.toFixed(2)} yawΔ ${(b1.yaw - b0.yaw).toFixed(3)} fires ${b1.f}`;
+  checks.combatEnemies = b1.en > 0 || 'no enemies around';
+
+  // ---- USE button at a gate: shows with the prompt, chips in, and stays clear of the other controls
+  await page.evaluate(() => {
+    window.__dnftu.send('debug', { cmd: 'bucks', arg: 3000 });
+    window.__dnftu.send('debug', { cmd: 'tp', arg: { x: 0, z: -27 } });
+  });
+  await sleep(700);
+  await page.evaluate(() => window.__dnftu.game.aimAt(0, 1.5, -40));
+  await sleep(300);
+  checks.useLayout = await page.evaluate(() => {
+    const vw = innerWidth, vh = innerHeight;
+    const ids = ['btn-fire', 'btn-jump', 'btn-swap', 'btn-reload', 'btn-use', 'btn-mute', 'btn-settings', 'btn-shop-top', 'slots', 'prompt'];
+    const rects = ids.map((id) => [id, document.getElementById(id).getBoundingClientRect()]).filter(([, r]) => r.width > 0);
+    const bad = [];
+    if (!rects.find(([id]) => id === 'btn-use')) bad.push('USE hidden');
+    if (!rects.find(([id]) => id === 'prompt')) bad.push('prompt hidden');
+    for (const [id, r] of rects) if (r.left < -0.5 || r.top < -0.5 || r.right > vw + 0.5 || r.bottom > vh + 0.5) bad.push(`${id} off-screen`);
+    for (let i = 0; i < rects.length; i++)
+      for (let j = i + 1; j < rects.length; j++) {
+        const a = rects[i][1], b = rects[j][1];
+        if (a.left < b.right - 2 && b.left < a.right - 2 && a.top < b.bottom - 2 && b.top < a.bottom - 2) bad.push(`${rects[i][0]}×${rects[j][0]}`);
+      }
+    return bad.length ? bad.join(',') : true;
+  });
+  await page.screenshot({ path: `${OUT}/${slug}-use.png` });
+  const useBox = await page.locator('#btn-use').boundingBox().catch(() => null);
+  if (useBox) {
+    const ux = useBox.x + useBox.width / 2, uy = useBox.y + useBox.height / 2;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: ux, y: uy, id: 21 }] });
+    await sleep(120);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(500);
+  }
+  checks.useChipsIn = await page.evaluate(() => (window.__dnftu.state().md.surv.paid.hall ?? 0) >= 250 || `paid ${window.__dnftu.state().md.surv.paid.hall ?? 0}`);
+
+  // ---- SWAP with one thumb between two weapons
+  await page.evaluate(() => window.__dnftu.send('debug', { cmd: 'give', arg: { w: 'breaker' } }));
+  await page.waitForFunction(() => window.__dnftu.state().slots[1]?.id === 'breaker' || window.__dnftu.state().slots[0]?.id === 'breaker', null, { timeout: 4000 }).catch(() => {});
+  const s0 = await page.evaluate(() => window.__dnftu.state().cur);
+  const swapBox = await page.locator('#btn-swap').boundingBox();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: swapBox.x + swapBox.width / 2, y: swapBox.y + swapBox.height / 2, id: 22 }] });
+  await sleep(80);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await sleep(400);
+  const s1 = await page.evaluate(() => window.__dnftu.state().cur);
+  checks.swapOneThumb = s1 !== s0 || `still ${s1}`;
+
+  // ---- Fruit Cart: walk up, USE opens the sheet and it fits
+  const cart = await page.evaluate(() => window.__dnftu.game.world.def.interact.find((i) => i.kind === 'cart'));
+  await page.evaluate((c) => window.__dnftu.send('debug', { cmd: 'tp', arg: { x: c.x, z: c.z + 2 } }), cart);
+  await sleep(700);
+  await page.evaluate((c) => window.__dnftu.game.aimAt(c.x, 1, c.z), cart);
+  await sleep(300);
+  const ub = await page.locator('#btn-use').boundingBox().catch(() => null);
+  if (ub) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: ub.x + ub.width / 2, y: ub.y + ub.height / 2, id: 23 }] });
+    await sleep(100);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  }
+  await sleep(500);
   checks.shopFits = await page.evaluate(() => {
+    if (!document.getElementById('modal-shop').classList.contains('show')) return 'cart did not open';
     const s = document.querySelector('#modal-shop .sheet').getBoundingClientRect();
     return (s.width > 0 && s.left >= -1 && s.right <= innerWidth + 1 && s.top >= -1) || `${s.left},${s.top},${s.right}`;
   });

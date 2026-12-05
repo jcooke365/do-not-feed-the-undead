@@ -23,6 +23,8 @@ export interface ViewState {
   survival: boolean;
   dark: number; // 0 = normal, 1 = blackout
   secret?: number[];
+  /** camera position, for distance culling of small detail on low/medium */
+  cam?: { x: number; z: number };
 }
 
 export interface Theme {
@@ -158,6 +160,18 @@ function defaultMats() {
 
 // ------------------------------------------------------------------ builder handed to themes
 
+/** A sign board readable from both sides (a double-sided plane would show mirrored text from behind). */
+export function textPlane(w: number, h: number, mat: THREE.Material) {
+  const g = new THREE.Group();
+  const geo = new THREE.PlaneGeometry(w, h);
+  g.add(new THREE.Mesh(geo, mat));
+  const back = new THREE.Mesh(geo, mat);
+  back.rotation.y = Math.PI;
+  back.position.z = -0.01;
+  g.add(back);
+  return g;
+}
+
 export class Builder {
   group = new THREE.Group();
   batch: Batch = new Map();
@@ -185,10 +199,7 @@ export class Builder {
   }
   /** Painted sign plane (faded zoo signage). */
   sign(text: string, x: number, y: number, z: number, ry: number, bg: string, fg: string, emoji = '', w = 5, h = 1.4, glow = false) {
-    const m = new THREE.Mesh(
-      new THREE.PlaneGeometry(w, h),
-      new THREE.MeshBasicMaterial({ map: fadedSignTex(text, bg, fg, emoji), side: THREE.DoubleSide, color: glow ? '#ffffff' : '#d8d0c8' }),
-    );
+    const m = textPlane(w, h, new THREE.MeshBasicMaterial({ map: fadedSignTex(text, bg, fg, emoji), color: glow ? '#ffffff' : '#d8d0c8' }));
     m.position.set(x, y, z);
     m.rotation.y = ry;
     return this.obj(m);
@@ -439,6 +450,29 @@ export function buildMap(def: MapDef, rules: Only, q: Quality, theme: Theme): Ma
   theme.decorate(b);
   b.merge();
 
+  // Distance culling for un-merged detail (kiosks, signs, props, interactables). Gates are excluded:
+  // their visibility is driven by the open/close animation. Fog hides the cut on low/medium.
+  const cullR = q === 'low' ? 42 : q === 'medium' ? 70 : 0;
+  const gateSet = new Set<THREE.Object3D>();
+  for (const objs of gates.values()) for (const o of objs) gateSet.add(o);
+  const cullable: { nodes: THREE.Object3D[]; x: number; z: number; r: number; far: boolean }[] = [];
+  if (cullR) {
+    const box = new THREE.Box3();
+    const sph = new THREE.Sphere();
+    b.group.updateMatrixWorld(true);
+    for (const o of b.group.children) {
+      if (gateSet.has(o) || (o as THREE.Light).isLight || !((o as THREE.Group).isGroup || (o as THREE.Sprite).isSprite)) continue;
+      box.setFromObject(o);
+      if (box.isEmpty()) continue;
+      box.getBoundingSphere(sph);
+      if (sph.radius > 12) continue; // big landmarks stay
+      const nodes: THREE.Object3D[] = [];
+      o.traverse((n) => nodes.push(n));
+      cullable.push({ nodes, x: sph.center.x, z: sph.center.z, r: sph.radius, far: false });
+    }
+  }
+  let cullT = 0;
+
   const view: MapView = {
     def,
     group: b.group,
@@ -447,6 +481,17 @@ export function buildMap(def: MapDef, rules: Only, q: Quality, theme: Theme): Ma
     gates,
     interact,
     update(dt, t, st) {
+      cullT -= dt;
+      if (cullR && st.cam && cullT <= 0) {
+        cullT = 0.25;
+        for (const c of cullable) {
+          const far = Math.hypot(c.x - st.cam.x, c.z - st.cam.z) - c.r > cullR;
+          if (far === c.far) continue;
+          c.far = far;
+          // layers, not .visible: gameplay state (found secrets, open gates, the crate) owns .visible
+          for (const n of c.nodes) n.layers.set(far ? 1 : 0);
+        }
+      }
       for (const [g, objs] of gates) {
         const open = st.open.has(g);
         for (const o of objs) {
@@ -634,10 +679,7 @@ function interactObject(b: Builder, it: InteractDef): THREE.Object3D | null {
   switch (it.kind) {
     case 'kiosk': {
       const w = WEAPONS[it.item as WeaponId];
-      const board = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.5, 1.9),
-        new THREE.MeshBasicMaterial({ map: kioskTex(w.name, w.icon, `${w.price}`, w.role, '#ffd23f'), side: THREE.DoubleSide }),
-      );
+      const board = textPlane(1.5, 1.9, new THREE.MeshBasicMaterial({ map: kioskTex(w.name, w.icon, `${w.price}`, w.role, '#ffd23f') }));
       board.position.set(0, 1.75, 0);
       g.add(board);
       g.add(mesh(G.box, M.counter, 0, 0.55, 0.35, 1.7, 1.1, 0.6));
@@ -662,7 +704,7 @@ function interactObject(b: Builder, it: InteractDef): THREE.Object3D | null {
       const umb = mesh(new THREE.ConeGeometry(1.8, 0.7, 8, 1, true), lam('#e53935', { side: THREE.DoubleSide }), 0, 3.4, 0);
       g.add(umb);
       ['#ffd23f', '#ff7043', '#ab47bc', '#66bb6a', '#ffd23f'].forEach((c, i) => g.add(mesh(G.sphereLo, lam(c), -0.8 + i * 0.4, 1.5, 0, 0.2)));
-      const s = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 0.9), new THREE.MeshBasicMaterial({ map: fadedSignTex('FRUIT CART', '#ff5fa2', '#ffffff', '🍌'), side: THREE.DoubleSide }));
+      const s = textPlane(2.8, 0.9, new THREE.MeshBasicMaterial({ map: fadedSignTex('FRUIT CART', '#ff5fa2', '#ffffff', '🍌') }));
       s.position.set(0, 4.3, 0);
       g.add(s);
       b.anim.push((_dt, t) => (s.rotation.y = t * 0.5));
@@ -673,7 +715,7 @@ function interactObject(b: Builder, it: InteractDef): THREE.Object3D | null {
       g.add(mesh(G.box, M.crate, 0, 0.08, 0, 1.4, 0.16, 1.1));
       const crate = new THREE.Group();
       crate.add(mesh(G.box, M.crate, 0, 0.75, 0, 1.3, 1.15, 1.0));
-      const q = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.8), new THREE.MeshBasicMaterial({ map: fadedSignTex('?', '#6a1b9a', '#ffd23f', '', 128, 128), side: THREE.DoubleSide }));
+      const q = textPlane(0.8, 0.8, new THREE.MeshBasicMaterial({ map: fadedSignTex('?', '#6a1b9a', '#ffd23f', '', 128, 128) }));
       q.position.set(0, 0.8, 0.51);
       crate.add(q);
       const q2 = q.clone();
@@ -715,7 +757,7 @@ function interactObject(b: Builder, it: InteractDef): THREE.Object3D | null {
       const vatMat = new THREE.MeshBasicMaterial({ color: '#333333' });
       b.powerMats.push({ m: vatMat, on: '#9dff3b', off: '#333333' });
       g.add(mesh(G.cyl, vatMat, 0, 1.24, 0, 0.55, 0.1, 0.55));
-      const s = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.6), new THREE.MeshBasicMaterial({ map: fadedSignTex('RIPENING PRESS', '#4a148c', '#ffd23f', '🍌'), side: THREE.DoubleSide }));
+      const s = textPlane(2.2, 0.6, new THREE.MeshBasicMaterial({ map: fadedSignTex('RIPENING PRESS', '#4a148c', '#ffd23f', '🍌') }));
       s.position.set(0, 3.6, 0);
       g.add(s);
       b.bulb(it.x + 0.6, it.y + 1.35, it.z + 0.61, 0.08, '#39ff14', '#ff3b30', true);
@@ -744,7 +786,7 @@ function interactObject(b: Builder, it: InteractDef): THREE.Object3D | null {
       lever.add(mesh(G.cyl, lam('#c62828'), 0, 0.3, 0, 0.05, 0.6, 0.05));
       lever.add(mesh(G.sphereLo, lam('#c62828'), 0, 0.62, 0, 0.09));
       g.add(lever);
-      const s = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.5), new THREE.MeshBasicMaterial({ map: fadedSignTex('POWER', '#263238', '#ffeb3b', '⚡'), side: THREE.DoubleSide }));
+      const s = textPlane(1.6, 0.5, new THREE.MeshBasicMaterial({ map: fadedSignTex('POWER', '#263238', '#ffeb3b', '⚡') }));
       s.position.set(0, 2.45, 0.21);
       g.add(s);
       const bulb = new THREE.MeshBasicMaterial({ color: '#ff3b30' });

@@ -163,6 +163,7 @@ export class Game {
   ) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality === 'high', powerPreference: 'high-performance', stencil: false });
     this.renderer.autoClear = false;
+    this.renderer.info.autoReset = false;
     this.basePR = Math.min(window.devicePixelRatio || 1, quality === 'high' ? 2 : quality === 'medium' ? 1.5 : 1);
     this.renderer.setPixelRatio(this.basePR);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -740,6 +741,7 @@ export class Game {
   // ---------------------------------------------------------------- frame
 
   private frame() {
+    this.renderer.info.reset();
     const now = performance.now();
     const dt = Math.min(0.05, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
@@ -752,6 +754,7 @@ export class Game {
       this.fpsN = 0;
       this.adaptResolution();
     }
+    this.viewState.cam = { x: this.camera.position.x, z: this.camera.position.z };
     this.view?.update(dt, this.time, this.viewState);
     this.particles.update(dt);
     if (this.sky) this.sky.position.copy(this.camera.position);
