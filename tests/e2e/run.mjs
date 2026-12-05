@@ -284,31 +284,153 @@ async function main() {
       await A.page.click('#r-modes [data-mode="frenzy"]');
       await startMode(A, B, 'frenzy', false);
     });
-    await check('Frenzy: both vote on an enclosure and a wave runs in sync', async () => {
+    const use = async (P, n = 1) => {
+      for (let i = 0; i < n; i++) {
+        await P.page.keyboard.press('e');
+        await sleep(250);
+      }
+    };
+    const surv = async (P) => (await P.st()).md?.surv;
+    await check('Frenzy (Midnight Promenade): both see the same round number and enemies', async () => {
       await godBoth(A, B);
+      const [sa, sb] = [await A.st(), await B.st()];
+      assert(sa.map === 'promenade' && sb.map === 'promenade', `maps ${sa.map}/${sb.map}`);
       await toFighting(A);
-      // clear wave 1 → intermission with vote
-      await A.debug('skip');
-      await until(async () => (await B.st()).phase === 'intermission', 8000, 'intermission');
-      await A.send('vote', { enc: 2 });
-      await B.send('vote', { enc: 2 });
-      await sleep(400);
-      const md = (await B.st()).md;
-      assert(md.frenzy, 'no frenzy data');
-      await A.send('ready', {});
-      await B.send('ready', {});
-      await until(async () => (await A.st()).md.wave === 2 && (await B.st()).md.wave === 2, 8000, 'wave 2 on both');
-      return `wave 2, enclosure votes ${JSON.stringify(md.frenzy.votes ?? md.frenzy)}`.slice(0, 120);
+      await sleep(600);
+      const [ra, rb] = [await surv(A), await surv(B)];
+      assert(ra.round >= 1 && ra.round === rb.round, `rounds ${ra.round} vs ${rb.round}`);
+      const [ea, eb] = [(await A.st()).enemies, (await B.st()).enemies];
+      const ids = new Set(ea.map((e) => e.id));
+      const common = eb.filter((e) => ids.has(e.id));
+      assert(common.length > 0, `no shared enemies A=${ea.map((e) => e.id)} B=${eb.map((e) => e.id)}`);
+      return `round ${ra.round}, ${common.length} shared enemies (${[...new Set(common.map((e) => e.type))].join(', ')})`;
     });
-    await check('Frenzy: team wipe shows the score on both', async () => {
+    await check('Frenzy: A and B pool Bucks into the Ticket Hall gate; the pooled amount shows for both and the gate opens', async () => {
+      await A.debug('clear');
+      await A.debug('bucks', 6000);
+      await B.debug('bucks', 6000);
+      await A.debug('tp', { x: -0.8, z: -26.8 });
+      await B.debug('tp', { x: 0.8, z: -26.8 });
+      await sleep(500);
+      await A.page.evaluate(() => window.__dnftu.game.aimAt(0, 1.5, -40));
+      const pa = await until(async () => (await A.st()).prompt, 4000, 'A to get the gate prompt');
+      assert(pa.id === 'hall' && pa.kind === 'gate', `prompt ${JSON.stringify(pa)}`);
+      await use(A, 1);
+      const paidB = await until(async () => ((await surv(B)).paid.hall === 250 ? 250 : false), 4000, 'B to see 250 pooled');
+      const promptB = await until(async () => (await B.st()).prompt, 4000, 'B prompt');
+      await use(B, 2);
+      const opened = await until(async () => {
+        const [a, b] = [await A.st(), await B.st()];
+        return a.open.includes('hall') && b.open.includes('hall') ? b : false;
+      }, 5000, 'gate open on both');
+      void opened;
+      return `A chipped 250 → B saw ${paidB}/750 (${promptB.kind}), B paid the rest → open on both`;
+    });
+    await check('Frenzy: B walks through the opened gate (collision removed on the client)', async () => {
+      await B.page.evaluate(() => window.__dnftu.game.aimAt(0, 1.5, -60));
+      await B.page.keyboard.down('w');
+      await sleep(1600);
+      await B.page.keyboard.up('w');
+      const z = (await B.st()).z;
+      assert(z < -31, `B is still at z=${z.toFixed(1)}`);
+      return `B reached z=${z.toFixed(1)} (gate at z=-29)`;
+    });
+    await check('Frenzy: A buys Twin Nanners at a kiosk with USE and B sees A holding it', async () => {
+      await A.debug('tp', { x: 21.8, z: -8 });
+      await sleep(400);
+      await A.page.evaluate(() => window.__dnftu.game.aimAt(24, 1.4, -8));
+      const p = await until(async () => {
+        const q = (await A.st()).prompt;
+        return q?.id === 'k_twin' ? q : false;
+      }, 4000, 'kiosk prompt');
+      const b0 = (await A.st()).bucks;
+      await use(A, 1);
+      const sa = await until(async () => {
+        const s = await A.st();
+        return s.slots.some((w) => w?.id === 'twin') ? s : false;
+      }, 4000, 'A to own Twin Nanners');
+      if (sa.cur !== 'twin') await A.page.keyboard.press('q');
+      const seen = await until(async () => ((await B.st()).chimpWeapons.find((w) => w.startsWith('twin'))), 5000, "B to see A's Twin Nanners");
+      return `price ${p.price}, bucks ${b0} → ${sa.bucks}; B sees "${seen}"`;
+    });
+    await check('Frenzy: A throws the power switch and the power state matches on both', async () => {
+      await A.debug('tp', { x: -8, z: -53.5 });
+      await sleep(400);
+      await A.page.evaluate(() => window.__dnftu.game.aimAt(-8, 1.2, -56));
+      await until(async () => (await A.st()).prompt?.kind === 'power', 4000, 'power prompt');
+      await use(A, 1);
+      await until(async () => (await surv(A)).power && (await surv(B)).power, 4000, 'power on both');
+      return 'power on for A and B';
+    });
+    await check('Frenzy: A ripens the held weapon at the Ripening Press; B sees the ripe weapon', async () => {
+      await A.debug('tp', { x: 38, z: 31.5 });
+      await sleep(400);
+      await A.page.evaluate(() => window.__dnftu.game.aimAt(38, 1.2, 34));
+      const p = await until(async () => {
+        const q = (await A.st()).prompt;
+        return q?.kind === 'press' && q.can ? q : false;
+      }, 4000, 'press prompt');
+      const cur = (await A.st()).cur;
+      await use(A, 1);
+      await until(async () => (await A.st()).slots.find((w) => w?.id === cur)?.ripe, 6000, 'A weapon ripe');
+      const bs = await until(async () => (await B.st()).chimpWeapons.find((w) => w === `${cur}true`), 5000, 'B to see the ripe weapon');
+      return `${cur} ripened for ${p.price}; B sees ${bs}`;
+    });
+    await check('Frenzy: B goes down, A revives B', async () => {
+      await B.debug('god');
+      await A.debug('down', { id: bId });
+      await until(async () => (await B.st()).st === 'down', 4000, 'B down');
+      const bp = await until(async () => (await snapPlayers(A)).find((p) => p.id === bId && p.st === 'down'), 3000, 'A sees B down');
+      await A.debug('tp', { x: bp.x + 1, z: bp.z + 0.5 });
+      await until(async () => (await B.st()).st === 'alive', 9000, 'B revived');
+      await B.debug('god');
+      return 'revived';
+    });
+    await check('Frenzy: trader break with ready-up → round 2 on both', async () => {
+      const r0 = (await surv(A)).round;
+      await A.debug('skip');
+      await until(async () => (await B.st()).phase === 'intermission', 8000, 'trader break');
+      await A.send('ready', {});
+      await B.page.click('#btn-ready');
+      await until(async () => (await surv(A)).round === r0 + 1 && (await surv(B)).round === r0 + 1 && (await A.st()).phase !== 'intermission', 10000, 'next round on both');
+      return `round ${r0} → ${r0 + 1}`;
+    });
+    await check('Frenzy: team wipe shows map, round and team stats on both', async () => {
       await A.debug('god');
       await B.debug('god');
       await A.debug('down', { id: aId });
       await A.debug('down', { id: bId });
       const [ra, rb] = [await waitResult(A, 40000), await waitResult(B, 5000)];
-      assert(ra.title === rb.title, 'different results');
-      return ra.lines?.slice(0, 2).join(' · ');
+      assert(ra.title === rb.title && ra.map === 'promenade' && ra.round >= 2, `result ${JSON.stringify(ra).slice(0, 200)}`);
+      assert(ra.stats.every((s) => s.earned !== undefined), 'no extended stats');
+      await B.page.waitForSelector('#results.show .r-map');
+      return `${ra.map}, round ${ra.round}: ${ra.stats.map((s) => `${s.name} ${s.kills}k/${s.earned}🍌`).join(', ')}`;
     });
+    for (const map of ['glasshouse', 'polar']) {
+      await check(`host switches the map to ${map} from the results; both load it and play the same round`, async () => {
+        await A.page.click(`#r-modes [data-map="${map}"]`);
+        await startMode(A, B, 'frenzy', false);
+        const [sa, sb] = await until(async () => {
+          const [a, b] = [await A.st(), await B.st()];
+          return a.map === map && b.map === map && a.mapLoaded && b.mapLoaded ? [a, b] : false;
+        }, 15000, `${map} loaded on both`);
+        assert((await B.room()).map === map, 'room map');
+        await godBoth(A, B);
+        await toFighting(A);
+        await sleep(800);
+        const [ra, rb] = [await surv(A), await surv(B)];
+        assert(ra.map === map && ra.round === rb.round, `round ${ra.round}/${rb.round}`);
+        fs.mkdirSync(path.join(ROOT, 'tests/e2e/out'), { recursive: true });
+        await A.page.screenshot({ path: path.join(ROOT, `tests/e2e/out/2p-${map}.png`) });
+        await A.debug('god');
+        await B.debug('god');
+        await A.debug('down', { id: aId });
+        await A.debug('down', { id: bId });
+        await waitResult(A, 40000);
+        await waitResult(B, 5000);
+        return `round ${ra.round}, start ${sa.x.toFixed(0)},${sa.z.toFixed(0)} / ${sb.x.toFixed(0)},${sb.z.toFixed(0)}`;
+      });
+    }
 
     // ================================================= Mode 3: Zoo Blackout (via lobby)
     console.log('\nZoo Blackout');

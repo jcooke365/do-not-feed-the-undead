@@ -125,7 +125,7 @@ io.on('connection', (socket) => {
         pid = '';
       }
     });
-  (['profile', 'mode', 'start', 'input', 'fire', 'reload', 'swap', 'buy', 'vote', 'ready', 'replay', 'lobby', 'leave', 'debug'] as const).forEach(
+  (['profile', 'mode', 'map', 'start', 'input', 'fire', 'reload', 'swap', 'buy', 'use', 'vote', 'ready', 'replay', 'lobby', 'leave', 'debug'] as const).forEach(
     forward,
   );
 

@@ -81,8 +81,9 @@ export class Hud {
       this.banner(text);
       return;
     }
-    const sub = kind === 'boss' ? `BOSS ROUND · ${text}` : kind === 'elite' ? `ELITE ROUND · ${text}` : text;
-    this.banner(`ROUND ${n}`, sub, `round ${kind}`);
+    const t = /^round \d+$/i.test(text.trim()) ? '' : text;
+    const sub = kind === 'boss' ? `BOSS ROUND${t ? ` · ${t}` : ''}` : kind === 'elite' ? `ELITE ROUND${t ? ` · ${t}` : ''}` : t;
+    this.banner(`ROUND ${n}`, sub || undefined, `round ${kind}`);
     const r = $('round');
     r.textContent = String(n);
     r.classList.remove('pop');

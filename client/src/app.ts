@@ -10,6 +10,7 @@ import { Hud } from './ui/hud';
 import { MAPS } from '../../shared/maps';
 import { MAP_IDS, type MapId } from '../../shared/world/types';
 import { drawMap } from './ui/mapdraw';
+import { WEAPONS } from '../../shared/weapons';
 
 const BEST_KEY = 'dnftu.best.v1';
 function bests(): Record<string, number> {
@@ -430,7 +431,7 @@ export class App {
     const sheet = document.querySelector('#results .sheet')!;
     sheet.classList.toggle('lose', !r.win);
     $('r-title').textContent = r.title;
-    const mapLine = r.map && r.mode === 'frenzy' ? `<div class="r-map"><img alt="" src="${this.preview(r.map)}"/><div><b>${esc(MAPS[r.map].name)}</b><span>Reached round ${r.round ?? 0}${this.newBest ? ' · 🏆 your new best!' : bests()[r.map] ? ` · your best: ${bests()[r.map]}` : ''}</span></div></div>` : '';
+    const mapLine = r.map && r.mode === 'frenzy' ? `<div class="r-map"><img alt="" src="${this.preview(r.map)}"/><div><b>${esc(MAPS[r.map].name)}</b><span>${this.newBest ? '🏆 Your new personal best!' : bests()[r.map] ? `Your best here: round ${bests()[r.map]}` : ''}</span></div></div>` : '';
     $('r-lines').innerHTML = mapLine + r.lines.map((l) => `<div>${esc(l)}</div>`).join('');
     $('r-record').textContent = r.record ? `${r.record.isBest ? '🏆 NEW RECORD! ' : ''}${r.record.label}: ${r.record.value}` : '';
     const showEsc = r.stats.some((s) => s.escaped !== undefined);
@@ -443,7 +444,7 @@ export class App {
         .map(
           (s) =>
             `<span class="nm"><i style="background:${BANDANAS[s.bandana]?.color}"></i>${esc(s.name)}</span><span>${s.kills}</span>${ext ? `<span>${s.assists ?? 0}</span>` : ''}<span>${s.revives}</span><span>${showEsc ? (s.escaped ? '✅' : '❌') : s.downs}</span>` +
-            (ext ? `<span>${s.earned ?? 0}🍌</span><span>${s.healed ?? 0}</span><span>${esc(s.fav ?? '-')}</span>` : ''),
+            (ext ? `<span>${s.earned ?? 0}🍌</span><span>${s.healed ?? 0}</span><span>${s.fav && s.fav in WEAPONS ? `${WEAPONS[s.fav as keyof typeof WEAPONS].icon} ${esc(WEAPONS[s.fav as keyof typeof WEAPONS].short)}` : '-'}</span>` : ''),
         )
         .join('');
     const host = this.isHost;

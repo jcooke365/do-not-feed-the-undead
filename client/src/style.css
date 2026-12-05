@@ -114,7 +114,7 @@ button.link { background: none; border: none; color: #c9b8ff; text-decoration: u
 .mate.down { background: rgba(213,0,0,0.6); animation: blink 0.8s infinite alternate; }
 .mate.away { opacity: 0.55; }
 @keyframes blink { to { background: rgba(213,0,0,0.25); } }
-#feed { position: absolute; left: calc(8px + var(--sal)); top: calc(222px + var(--sat)); width: min(44vw, 340px); display: flex; flex-direction: column; gap: 3px; }
+#feed { position: absolute; left: calc(8px + var(--sal)); top: calc(300px + var(--sat)); width: min(44vw, 340px); display: flex; flex-direction: column; gap: 3px; }
 .feed-item { font-size: 12.5px; background: rgba(0,0,0,0.4); border-radius: 8px; padding: 3px 8px; transition: opacity 0.6s; }
 .feed-item.alert { background: rgba(213,0,0,0.6); }
 .feed-item.bucks { color: var(--yellow); }
@@ -148,6 +148,8 @@ button.link { background: none; border: none; color: #c9b8ff; text-decoration: u
 .slot.sel { opacity: 1; border-color: var(--yellow); box-shadow: 0 0 12px rgba(255,210,63,0.35); }
 .slot.ripe .nm { color: #ffe680; text-shadow: 0 0 6px rgba(255,200,40,0.8); }
 .slot.empty { opacity: 0.35; font-size: 11px; }
+.slot small { display: block; }
+.slot .ammo small { display: inline; }
 .slot .ic { font-size: 24px; line-height: 1; }
 .slot .nm { font-size: 11px; font-weight: 800; white-space: nowrap; }
 .slot .ammo b { font-size: 18px; color: #fff; }
@@ -303,14 +305,15 @@ body.portrait.touch.ingame #rotate-hint.on { display: block; }
   .ibtn { width: 44px; height: 44px; font-size: 18px; }
   #hud-tr { width: 44px; flex-direction: column; align-items: flex-end; }
   #team { position: absolute; right: 52px; top: 58px; width: 120px; }
-  #feed { top: calc(170px + var(--sat)); width: 60vw; font-size: 12px; }
+  #feed { top: calc(240px + var(--sat)); width: 60vw; font-size: 12px; }
   #tram-panel { top: calc(150px + var(--sat)); }
 }
 /* short landscape phones */
 @media (max-height: 430px) and (orientation: landscape) {
   #hud-tl { width: 104px; }
   #minimap { width: 104px; height: 104px; }
-  #feed { top: calc(160px + var(--sat)); }
+  #feed { top: calc(212px + var(--sat)); }
+  #round { font-size: 26px; }
   .title-card, .lobby-card { padding: 12px; }
   h1 .t1 { font-size: 28px; } h1 .t2 { font-size: 34px; }
   .tag { margin: 4px 0 6px; font-size: 13px; }
