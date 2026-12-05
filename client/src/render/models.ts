@@ -1,0 +1,657 @@
+// Procedural low-poly models: chimps, zombie zoo animals, banana projectiles and pickups.
+// Every model faces +Z at rotation.y = 0.
+import * as THREE from 'three';
+import { BANDANAS } from '../../../shared/constants';
+import { ES, type EnemyType } from '../../../shared/protocol';
+import { bandanaTex, fur, nameTagTex, signTex } from './textures';
+
+export const G = {
+  sphere: new THREE.SphereGeometry(1, 14, 10),
+  sphereLo: new THREE.SphereGeometry(1, 8, 6),
+  cyl: new THREE.CylinderGeometry(1, 1, 1, 10),
+  cylLo: new THREE.CylinderGeometry(1, 1, 1, 6),
+  cone: new THREE.ConeGeometry(1, 1, 10),
+  box: new THREE.BoxGeometry(1, 1, 1),
+  torus: new THREE.TorusGeometry(1, 0.22, 6, 18),
+  octa: new THREE.OctahedronGeometry(1, 0),
+};
+
+const lam = (color: string, extra: THREE.MeshLambertMaterialParameters = {}) => new THREE.MeshLambertMaterial({ color, ...extra });
+const basic = (color: string, extra: THREE.MeshBasicMaterialParameters = {}) => new THREE.MeshBasicMaterial({ color, ...extra });
+
+export function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, sx = 1, sy = sx, sz = sx) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.scale.set(sx, sy, sz);
+  return m;
+}
+function pivot(x = 0, y = 0, z = 0) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  return g;
+}
+
+const alertTexture = (() => {
+  let t: THREE.Texture | null = null;
+  return () => (t ??= signTex('!', { bg: '#ff2d55', fg: '#ffffff', w: 96, h: 96 }));
+})();
+
+function makeAlert(y: number, s = 0.7) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: alertTexture(), depthTest: false, transparent: true }));
+  sp.position.y = y;
+  sp.scale.set(s, s, s);
+  sp.renderOrder = 10;
+  sp.visible = false;
+  return sp;
+}
+
+function makeStars(y: number, r: number) {
+  const g = new THREE.Group();
+  g.position.y = y;
+  const m = basic('#ffe14d');
+  for (let i = 0; i < 4; i++) {
+    const s = mesh(G.octa, m, Math.cos((i / 4) * Math.PI * 2) * r, 0, Math.sin((i / 4) * Math.PI * 2) * r, 0.12);
+    g.add(s);
+  }
+  g.visible = false;
+  return g;
+}
+
+function makeHpBar(y: number, w: number) {
+  const g = new THREE.Group();
+  g.position.y = y;
+  const bg = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x220000, depthTest: false, transparent: true, opacity: 0.7 }));
+  bg.scale.set(w, 0.12, 1);
+  bg.renderOrder = 9;
+  const fill = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x55ff55, depthTest: false }));
+  fill.center.set(0, 0.5);
+  fill.position.x = -w / 2;
+  fill.scale.set(w, 0.09, 1);
+  fill.renderOrder = 10;
+  g.add(bg, fill);
+  g.visible = false;
+  return { g, fill, w };
+}
+
+// ------------------------------------------------------------------------------------------ chimps
+
+const chimpMats = {
+  fur: lam('#3d2a1e', { map: fur() }),
+  skin: lam('#c99a73'),
+  dark: lam('#20140d'),
+  eye: basic('#ffffff'),
+  pupil: basic('#1a1a1a'),
+  blaster: lam('#ffd23f'),
+  blasterTip: lam('#36b37e'),
+};
+
+export class ChimpModel {
+  root = new THREE.Group();
+  body = pivot(0, 0, 0);
+  head = pivot(0, 1.32, 0.04);
+  armL = pivot(0.4, 1.12, 0);
+  armR = pivot(-0.4, 1.12, 0);
+  legL = pivot(0.17, 0.52, 0);
+  legR = pivot(-0.17, 0.52, 0);
+  bandanaMat: THREE.MeshLambertMaterial;
+  tag: THREE.Sprite;
+  battery: THREE.Group;
+  private phase = 0;
+
+  constructor(bandana: number, name: string) {
+    const m = chimpMats;
+    this.root.add(this.body);
+    this.body.add(mesh(G.sphere, m.fur, 0, 0.85, 0, 0.4, 0.48, 0.34));
+    this.body.add(mesh(G.sphere, m.skin, 0, 0.82, 0.2, 0.26, 0.32, 0.16));
+    this.body.add(this.head);
+    const h = this.head;
+    h.add(mesh(G.sphere, m.fur, 0, 0, 0, 0.27, 0.26, 0.26));
+    h.add(mesh(G.sphere, m.skin, 0, -0.04, 0.17, 0.19, 0.16, 0.13)); // face
+    h.add(mesh(G.sphere, m.skin, 0, -0.1, 0.25, 0.13, 0.08, 0.08)); // muzzle
+    h.add(mesh(G.sphere, m.dark, 0, 0.08, 0.21, 0.17, 0.04, 0.06)); // brow
+    for (const s of [-1, 1]) {
+      h.add(mesh(G.sphere, m.eye, s * 0.07, 0.02, 0.27, 0.045));
+      h.add(mesh(G.sphere, m.pupil, s * 0.07, 0.02, 0.31, 0.022));
+      h.add(mesh(G.sphere, m.skin, s * 0.27, 0.0, 0, 0.08, 0.1, 0.05)); // ears
+    }
+    this.bandanaMat = lam('#ffffff', { map: bandanaTex(bandana) });
+    const band = mesh(G.cyl, this.bandanaMat, 0, 0.1, 0, 0.275, 0.09, 0.275);
+    h.add(band);
+    const knot = mesh(G.box, this.bandanaMat, 0, 0.08, -0.3, 0.12, 0.08, 0.1);
+    h.add(knot);
+    const tail1 = mesh(G.box, this.bandanaMat, 0.05, 0.0, -0.38, 0.06, 0.18, 0.03);
+    tail1.rotation.z = 0.4;
+    const tail2 = mesh(G.box, this.bandanaMat, -0.05, 0.0, -0.38, 0.06, 0.18, 0.03);
+    tail2.rotation.z = -0.4;
+    h.add(tail1, tail2);
+    for (const [arm, s] of [[this.armL, 1], [this.armR, -1]] as const) {
+      arm.add(mesh(G.cyl, m.fur, 0, -0.38, 0, 0.09, 0.76, 0.09));
+      arm.add(mesh(G.sphere, m.dark, 0, -0.8, 0.02, 0.1, 0.09, 0.12));
+      arm.rotation.z = s * 0.15;
+      this.body.add(arm);
+    }
+    // little banana blaster in the right hand
+    const gun = new THREE.Group();
+    gun.add(mesh(G.cyl, m.blaster, 0, 0, 0, 0.07, 0.45, 0.07));
+    gun.add(mesh(G.cyl, m.blasterTip, 0, 0.24, 0, 0.08, 0.06, 0.08));
+    gun.rotation.x = Math.PI / 2;
+    gun.position.set(0, -0.8, 0.2);
+    this.armR.add(gun);
+    for (const leg of [this.legL, this.legR]) {
+      leg.add(mesh(G.cyl, m.fur, 0, -0.24, 0, 0.1, 0.48, 0.1));
+      leg.add(mesh(G.sphere, m.dark, 0, -0.5, 0.08, 0.1, 0.06, 0.16));
+      this.body.add(leg);
+    }
+    this.tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: nameTagTex(name, BANDANAS[bandana]?.color ?? '#fff'), depthTest: false, transparent: true }));
+    this.tag.position.y = 2.0;
+    this.tag.scale.set(1.3, 0.33, 1);
+    this.tag.renderOrder = 11;
+    this.root.add(this.tag);
+    this.battery = batteryModel();
+    this.battery.scale.setScalar(0.6);
+    this.battery.position.set(0, 1.0, -0.45);
+    this.battery.visible = false;
+    this.root.add(this.battery);
+  }
+
+  setIdentity(bandana: number, name: string) {
+    this.bandanaMat.map = bandanaTex(bandana);
+    this.bandanaMat.needsUpdate = true;
+    (this.tag.material as THREE.SpriteMaterial).map?.dispose();
+    (this.tag.material as THREE.SpriteMaterial).map = nameTagTex(name, BANDANAS[bandana]?.color ?? '#fff');
+  }
+
+  animate(dt: number, speed: number, state: string, pitch: number, firing: number) {
+    const b = this.body;
+    if (state === 'down' || state === 'dead') {
+      b.rotation.x = THREE.MathUtils.lerp(b.rotation.x, -Math.PI / 2 + 0.2, Math.min(1, dt * 8));
+      b.position.y = 0.3;
+      this.phase += dt * (state === 'down' ? 3 * Math.min(1, speed) : 0);
+      this.armL.rotation.x = -2.6 + Math.sin(this.phase) * 0.5;
+      this.armR.rotation.x = -2.6 - Math.sin(this.phase) * 0.5;
+      this.legL.rotation.x = Math.sin(this.phase) * 0.3;
+      this.legR.rotation.x = -Math.sin(this.phase) * 0.3;
+      this.tag.position.y = 1.2;
+      return;
+    }
+    this.tag.position.y = 2.0;
+    b.rotation.x = THREE.MathUtils.lerp(b.rotation.x, Math.min(0.35, speed * 0.05), Math.min(1, dt * 10));
+    b.position.y = 0;
+    this.phase += dt * (3 + speed * 1.6);
+    const sw = Math.min(1, speed / 5);
+    this.legL.rotation.x = Math.sin(this.phase) * 0.7 * sw;
+    this.legR.rotation.x = -Math.sin(this.phase) * 0.7 * sw;
+    this.armL.rotation.x = -Math.sin(this.phase) * 0.6 * sw - 0.1;
+    // right arm aims the blaster where the chimp looks
+    this.armR.rotation.x = -1.45 - pitch * 0.8 + firing * 0.25;
+    this.head.rotation.x = -pitch * 0.5;
+    b.position.y = Math.abs(Math.sin(this.phase)) * 0.05 * sw;
+  }
+}
+
+// ------------------------------------------------------------------------------------------ enemies
+
+const ENEMY_COL: Record<string, string> = {
+  penguinBody: '#22302c',
+  penguinBelly: '#cfd8c4',
+  orange: '#ff9a1f',
+  flamingo: '#ff7eb3',
+  flamingoRot: '#9a6b7e',
+  rhino: '#93a096',
+  rhinoDark: '#6b776e',
+  horn: '#e6dcc0',
+  elephant: '#95a096',
+  elephantDark: '#5c665d',
+  tusk: '#fff6dc',
+  rot: '#7fae4c',
+  metal: '#b8c4d4',
+  gold: '#ffcc33',
+  cape: '#c3162b',
+};
+
+export class EnemyModel {
+  root = new THREE.Group();
+  inner = new THREE.Group();
+  parts: Record<string, THREE.Object3D> = {};
+  mats: THREE.MeshLambertMaterial[] = [];
+  alert: THREE.Sprite;
+  stars: THREE.Group;
+  hp: ReturnType<typeof makeHpBar>;
+  plates: THREE.Mesh[] = [];
+  height: number;
+  private t = Math.random() * 10;
+  dying = -1;
+
+  constructor(public type: EnemyType) {
+    this.root.add(this.inner);
+    const M = (c: string) => {
+      const m = lam(c);
+      this.mats.push(m);
+      return m;
+    };
+    const eye = basic(type === 'flamingo' ? '#a6ff3b' : '#ff3030');
+    const P = this.parts;
+    switch (type) {
+      case 'penguin':
+      case 'king': {
+        const s = type === 'king' ? 2.3 : 1;
+        const g = pivot();
+        g.scale.setScalar(s);
+        this.inner.add(g);
+        const body = M(ENEMY_COL.penguinBody);
+        g.add(mesh(G.sphere, body, 0, 0.55, 0, 0.42, 0.55, 0.38));
+        g.add(mesh(G.sphere, M(ENEMY_COL.penguinBelly), 0, 0.5, 0.2, 0.32, 0.44, 0.22));
+        g.add(mesh(G.sphere, body, 0, 1.0, 0.02, 0.26));
+        const beak = mesh(G.cone, M(ENEMY_COL.orange), 0, 0.96, 0.3, 0.07, 0.22, 0.07);
+        beak.rotation.x = Math.PI / 2;
+        g.add(beak);
+        for (const sx of [-1, 1]) {
+          g.add(mesh(G.sphereLo, eye, sx * 0.1, 1.06, 0.21, 0.05));
+          const fl = pivot(sx * 0.4, 0.78, 0);
+          fl.add(mesh(G.box, body, 0, -0.2, 0, 0.06, 0.42, 0.2));
+          fl.rotation.z = sx * 0.3;
+          g.add(fl);
+          P[sx < 0 ? 'flR' : 'flL'] = fl;
+          g.add(mesh(G.box, M(ENEMY_COL.orange), sx * 0.14, 0.03, 0.12, 0.14, 0.05, 0.24));
+        }
+        g.add(mesh(G.sphereLo, M(ENEMY_COL.rot), 0.2, 0.7, 0.28, 0.08)); // zombie rot
+        g.add(mesh(G.sphereLo, M(ENEMY_COL.rot), -0.15, 1.12, 0.12, 0.06));
+        if (type === 'king') {
+          const gold = M(ENEMY_COL.gold);
+          const crown = pivot(0, 1.25, 0);
+          crown.add(mesh(G.cyl, gold, 0, 0, 0, 0.2, 0.12, 0.2));
+          for (let i = 0; i < 5; i++) {
+            const a = (i / 5) * Math.PI * 2;
+            crown.add(mesh(G.cone, gold, Math.cos(a) * 0.17, 0.12, Math.sin(a) * 0.17, 0.05, 0.14, 0.05));
+          }
+          crown.add(mesh(G.sphereLo, basic('#3af2ff'), 0, 0.05, 0.2, 0.04));
+          g.add(crown);
+          const cape = mesh(G.box, M(ENEMY_COL.cape), 0, 0.6, -0.36, 0.7, 0.85, 0.04);
+          cape.rotation.x = 0.15;
+          g.add(cape);
+          const armor = mesh(G.sphere, M(ENEMY_COL.metal), 0, 0.6, 0.27, 0.3, 0.32, 0.12);
+          g.add(armor);
+          P.armor = armor;
+        }
+        this.height = 1.1 * s;
+        break;
+      }
+      case 'flamingo': {
+        const pink = M(ENEMY_COL.flamingo);
+        for (const sx of [-1, 1]) {
+          const leg = pivot(sx * 0.09, 1.0, 0);
+          leg.add(mesh(G.cylLo, pink, 0, -0.5, 0, 0.035, 1.0, 0.035));
+          leg.add(mesh(G.box, pink, 0, -0.98, 0.06, 0.08, 0.03, 0.16));
+          this.inner.add(leg);
+          P[sx < 0 ? 'legR' : 'legL'] = leg;
+        }
+        const body = pivot(0, 1.15, 0);
+        body.add(mesh(G.sphere, pink, 0, 0, 0, 0.32, 0.28, 0.48));
+        body.add(mesh(G.sphereLo, M(ENEMY_COL.flamingoRot), 0.18, 0.1, -0.1, 0.16, 0.12, 0.2));
+        const tail = mesh(G.cone, pink, 0, 0.05, -0.5, 0.15, 0.3, 0.1);
+        tail.rotation.x = -Math.PI / 2 - 0.3;
+        body.add(tail);
+        this.inner.add(body);
+        P.body = body;
+        const neck = pivot(0, 1.25, 0.35);
+        const n1 = mesh(G.cylLo, pink, 0, 0.25, 0.05, 0.05, 0.55, 0.05);
+        n1.rotation.x = 0.25;
+        neck.add(n1);
+        const upper = pivot(0, 0.5, 0.12);
+        const n2 = mesh(G.cylLo, pink, 0, 0.2, -0.04, 0.045, 0.45, 0.045);
+        n2.rotation.x = -0.25;
+        upper.add(n2);
+        const head = pivot(0, 0.45, 0);
+        head.add(mesh(G.sphereLo, pink, 0, 0, 0.03, 0.12));
+        const beak = mesh(G.cone, M('#f2e3d0'), 0, -0.06, 0.18, 0.05, 0.22, 0.05);
+        beak.rotation.x = Math.PI / 2 + 0.6;
+        head.add(beak);
+        head.add(mesh(G.cone, M('#111111'), 0, -0.13, 0.27, 0.03, 0.08, 0.03));
+        for (const sx of [-1, 1]) head.add(mesh(G.sphereLo, eye, sx * 0.08, 0.04, 0.08, 0.035));
+        upper.add(head);
+        neck.add(upper);
+        this.inner.add(neck);
+        P.neck = neck;
+        P.upper = upper;
+        P.head = head;
+        this.height = 2.1;
+        break;
+      }
+      case 'rhino':
+      case 'armorRhino': {
+        const s = type === 'armorRhino' ? 1.35 : 1;
+        const g = pivot();
+        g.scale.setScalar(s);
+        this.inner.add(g);
+        const skin = M(ENEMY_COL.rhino);
+        const dark = M(ENEMY_COL.rhinoDark);
+        g.add(mesh(G.sphere, skin, 0, 1.1, 0, 0.85, 0.75, 1.35));
+        g.add(mesh(G.sphereLo, M(ENEMY_COL.rot), 0.5, 1.3, -0.4, 0.3, 0.25, 0.35));
+        const head = pivot(0, 1.15, 1.15);
+        head.add(mesh(G.sphere, skin, 0, -0.05, 0.35, 0.45, 0.42, 0.6));
+        const horn = mesh(G.cone, M(ENEMY_COL.horn), 0, 0.25, 0.85, 0.13, 0.55, 0.13);
+        horn.rotation.x = 0.5;
+        head.add(horn);
+        const horn2 = mesh(G.cone, M(ENEMY_COL.horn), 0, 0.28, 0.5, 0.08, 0.28, 0.08);
+        horn2.rotation.x = 0.3;
+        head.add(horn2);
+        for (const sx of [-1, 1]) {
+          head.add(mesh(G.sphereLo, eye, sx * 0.3, 0.1, 0.55, 0.06));
+          head.add(mesh(G.cone, dark, sx * 0.25, 0.42, 0.05, 0.08, 0.2, 0.05));
+        }
+        g.add(head);
+        P.head = head;
+        const legs: THREE.Group[] = [];
+        for (const [lx, lz] of [[0.5, 0.75], [-0.5, 0.75], [0.5, -0.75], [-0.5, -0.75]]) {
+          const leg = pivot(lx, 0.75, lz);
+          leg.add(mesh(G.cyl, dark, 0, -0.37, 0, 0.2, 0.75, 0.2));
+          g.add(leg);
+          legs.push(leg);
+        }
+        P.legFL = legs[0];
+        P.legFR = legs[1];
+        P.legBL = legs[2];
+        P.legBR = legs[3];
+        if (type === 'armorRhino') {
+          const metal = M(ENEMY_COL.metal);
+          const back = mesh(G.box, metal, 0, 1.82, 0, 1.1, 0.14, 1.7);
+          const l = mesh(G.box, metal, 0.88, 1.15, 0, 0.12, 0.7, 1.5);
+          const r = mesh(G.box, metal, -0.88, 1.15, 0, 0.12, 0.7, 1.5);
+          for (const p of [back, l, r]) {
+            for (let i = -1; i <= 1; i++) p.add(mesh(G.sphereLo, M('#7d8794'), 0, 0.6, i * 0.3, 0.05 / p.scale.x, 0.05 / p.scale.y, 0.05 / p.scale.z));
+          }
+          g.add(back, l, r);
+          this.plates = [r, l, back];
+        }
+        this.height = 1.9 * s;
+        break;
+      }
+      case 'elephant': {
+        // pivot at the hind legs so the elephant can rear up on both front feet
+        const back = pivot(0, 0, -1.4);
+        this.inner.add(back);
+        const g = pivot(0, 0, 1.4);
+        back.add(g);
+        P.back = back;
+        const skin = M(ENEMY_COL.elephant);
+        const dark = M(ENEMY_COL.elephantDark);
+        g.add(mesh(G.sphere, skin, 0, 2.6, 0, 1.9, 1.65, 2.5));
+        g.add(mesh(G.sphereLo, M(ENEMY_COL.rot), 1.2, 3.1, -0.6, 0.6, 0.5, 0.7));
+        g.add(mesh(G.sphereLo, M(ENEMY_COL.rot), -1.0, 2.2, 1.0, 0.45));
+        const legs: THREE.Group[] = [];
+        for (const [lx, lz] of [[1.0, 1.4], [-1.0, 1.4], [1.0, -1.4], [-1.0, -1.4]]) {
+          const leg = pivot(lx, 1.8, lz);
+          leg.add(mesh(G.cyl, dark, 0, -0.9, 0, 0.45, 1.8, 0.45));
+          leg.add(mesh(G.cyl, M('#d9d2bd'), 0, -1.75, 0.05, 0.47, 0.12, 0.47));
+          g.add(leg);
+          legs.push(leg);
+        }
+        P.legFL = legs[0];
+        P.legFR = legs[1];
+        P.legBL = legs[2];
+        P.legBR = legs[3];
+        const head = pivot(0, 3.2, 2.3);
+        head.add(mesh(G.sphere, skin, 0, 0, 0.3, 1.0, 0.95, 0.9));
+        for (const sx of [-1, 1]) {
+          const ear = mesh(G.sphere, dark, sx * 1.05, 0.1, -0.1, 0.12, 1.0, 0.85);
+          ear.rotation.y = sx * 0.4;
+          head.add(ear);
+          P[sx < 0 ? 'earR' : 'earL'] = ear;
+          head.add(mesh(G.sphereLo, eye, sx * 0.45, 0.25, 1.05, 0.11));
+          const tusk = mesh(G.cone, M(ENEMY_COL.tusk), sx * 0.45, -0.55, 1.15, 0.1, 0.9, 0.1);
+          tusk.rotation.x = Math.PI / 2 + 0.6;
+          head.add(tusk);
+        }
+        // trunk: chain of segments
+        let parent: THREE.Object3D = head;
+        const segs: THREE.Group[] = [];
+        for (let i = 0; i < 4; i++) {
+          const seg = pivot(0, i === 0 ? -0.2 : -0.6, i === 0 ? 1.05 : 0);
+          const r = 0.3 - i * 0.05;
+          seg.add(mesh(G.cylLo, skin, 0, -0.3, 0, r, 0.65, r));
+          seg.rotation.x = 0.15;
+          parent.add(seg);
+          parent = seg;
+          segs.push(seg);
+        }
+        P.trunk0 = segs[0];
+        P.trunk1 = segs[1];
+        P.trunk2 = segs[2];
+        P.trunk3 = segs[3];
+        g.add(head);
+        P.head = head;
+        this.height = 4.4;
+        break;
+      }
+    }
+    this.alert = makeAlert(this.height + 0.6, type === 'elephant' ? 1.4 : type === 'king' ? 1.1 : 0.7);
+    this.root.add(this.alert);
+    this.stars = makeStars(this.height + 0.25, type === 'elephant' ? 1.2 : 0.5);
+    this.root.add(this.stars);
+    this.hp = makeHpBar(this.height + 0.35, type === 'rhino' ? 1.4 : 0.9);
+    this.root.add(this.hp.g);
+  }
+
+  setFlash(on: boolean, slowed: boolean) {
+    for (const m of this.mats) {
+      m.emissive.setHex(on ? 0xffffff : slowed ? 0x3a3a00 : 0x000000);
+      m.emissiveIntensity = on ? 0.9 : 1;
+    }
+  }
+
+  setHp(frac: number, isBoss: boolean) {
+    this.hp.g.visible = !isBoss && frac < 0.999 && frac > 0;
+    this.hp.fill.scale.x = this.hp.w * Math.max(0, frac);
+    (this.hp.fill.material as THREE.SpriteMaterial).color.setHex(frac > 0.5 ? 0x55ff55 : frac > 0.25 ? 0xffcc00 : 0xff3333);
+  }
+
+  setArmor(n: number) {
+    this.plates.forEach((p, i) => (p.visible = i < n));
+  }
+
+  /** Pose the model for its AI state: this is what makes the attacks readable. */
+  update(dt: number, st: number, stT: number, moving: number) {
+    this.t += dt;
+    const t = this.t;
+    const P = this.parts;
+    const inner = this.inner;
+    this.alert.visible = st === ES.Windup || st === ES.Sweep || st === ES.Summon;
+    if (this.alert.visible) this.alert.scale.setScalar((this.type === 'elephant' ? 1.4 : 0.7) * (1 + Math.sin(t * 20) * 0.12));
+    this.stars.visible = st === ES.Stunned || st === ES.Tripped;
+    if (this.stars.visible) this.stars.rotation.y += dt * 6;
+    if (this.dying >= 0) {
+      this.dying += dt;
+      inner.rotation.z = Math.min(Math.PI / 2, this.dying * 6);
+      inner.position.y = -this.dying * 0.6;
+      this.root.scale.setScalar(Math.max(0.01, 1 - this.dying * 1.2));
+      return;
+    }
+    inner.rotation.set(0, 0, 0);
+    inner.position.y = 0;
+    inner.scale.set(1, 1, 1);
+    const walk = Math.sin(t * (6 + moving * 2)) * Math.min(1, moving);
+    switch (this.type) {
+      case 'penguin':
+      case 'king': {
+        const fl = P.flL, fr = P.flR;
+        fl.rotation.z = 0.3 + walk * 0.2;
+        fr.rotation.z = -0.3 - walk * 0.2;
+        if (st === ES.Walk) inner.rotation.z = walk * 0.15;
+        else if (st === ES.Windup) {
+          // crouch + wobble = about to slide
+          inner.scale.y = 0.78;
+          inner.rotation.z = Math.sin(t * 32) * 0.18;
+          fl.rotation.z = 1.3;
+          fr.rotation.z = -1.3;
+        } else if (st === ES.Attack) {
+          inner.rotation.x = Math.PI / 2; // belly-first slide
+          inner.position.y = this.type === 'king' ? 0.8 : 0.36;
+          fl.rotation.z = 2.6;
+          fr.rotation.z = -2.6;
+        } else if (st === ES.Recover) {
+          inner.rotation.x = (Math.PI / 2) * Math.min(1, stT / 0.9);
+          inner.position.y = 0.3 * Math.min(1, stT);
+        } else if (st === ES.Tripped || st === ES.Stunned) {
+          inner.rotation.x = -Math.PI / 2;
+          inner.position.y = this.type === 'king' ? 0.9 : 0.4;
+          inner.rotation.z = Math.sin(t * 10) * 0.3;
+        } else if (st === ES.Summon) {
+          fl.rotation.z = 1.5 + Math.sin(t * 20) * 0.6;
+          fr.rotation.z = -1.5 - Math.sin(t * 20) * 0.6;
+        }
+        if (P.armor) P.armor.visible = !(st === ES.Stunned || st === ES.Tripped);
+        break;
+      }
+      case 'flamingo': {
+        const neck = P.neck;
+        P.legL.rotation.x = walk * 0.5;
+        P.legR.rotation.x = -walk * 0.5;
+        neck.rotation.x = Math.sin(t * 2) * 0.08;
+        P.upper.rotation.x = 0;
+        if (st === ES.Windup) {
+          // head pulls way back before the spit
+          const k = Math.min(1, (0.8 - stT) / 0.5);
+          neck.rotation.x = -0.9 * k;
+          P.upper.rotation.x = -0.6 * k;
+          inner.rotation.z = Math.sin(t * 40) * 0.03;
+        } else if (st === ES.Recover) {
+          neck.rotation.x = 0.7 * Math.min(1, stT / 0.5);
+          P.upper.rotation.x = 0.4 * Math.min(1, stT / 0.5);
+        } else if (st === ES.Tripped) {
+          inner.rotation.z = 1.2;
+          inner.position.y = 0.2;
+        }
+        P.body.position.y = 1.15 + Math.abs(walk) * 0.04;
+        break;
+      }
+      case 'rhino':
+      case 'armorRhino': {
+        const legs = [P.legFL, P.legBR, P.legFR, P.legBL];
+        legs.forEach((l, i) => (l.rotation.x = (i % 2 ? -1 : 1) * walk * 0.5));
+        P.head.rotation.x = 0;
+        P.head.rotation.y = 0;
+        if (st === ES.Windup) {
+          // hoof scrape: front right leg paws the ground
+          P.legFR.rotation.x = Math.sin(t * 22) * 0.7 - 0.2;
+          P.head.rotation.x = 0.35;
+          inner.rotation.z = Math.sin(t * 30) * 0.02;
+        } else if (st === ES.Attack) {
+          const g = Math.sin(t * 22);
+          legs.forEach((l, i) => (l.rotation.x = (i % 2 ? -1 : 1) * g * 0.9));
+          P.head.rotation.x = 0.45;
+          inner.rotation.x = 0.06;
+        } else if (st === ES.Stunned) {
+          P.head.rotation.y = Math.sin(t * 6) * 0.3;
+          P.head.rotation.x = 0.2;
+          inner.rotation.z = Math.sin(t * 3) * 0.06;
+        } else if (st === ES.Tripped) {
+          inner.rotation.z = 1.3;
+          inner.position.y = 0.3;
+        }
+        break;
+      }
+      case 'elephant': {
+        const back = P.back;
+        back.rotation.x = 0;
+        const legs = [P.legFL, P.legBR, P.legFR, P.legBL];
+        legs.forEach((l, i) => (l.rotation.x = (i % 2 ? -1 : 1) * walk * 0.3));
+        const trunkSway = Math.sin(t * 1.6) * 0.15;
+        P.trunk0.rotation.x = 0.15 + trunkSway;
+        P.trunk1.rotation.x = 0.15;
+        P.trunk2.rotation.x = 0.2;
+        P.trunk3.rotation.x = 0.2;
+        P.head.rotation.y = 0;
+        P.earL.rotation.y = 0.4 + Math.sin(t * 2) * 0.1;
+        P.earR.rotation.y = -0.4 - Math.sin(t * 2) * 0.1;
+        if (st === ES.Windup) {
+          // REARS UP on both front feet -> shockwave incoming
+          const k = Math.min(1, (1.2 - stT) / 0.6);
+          back.rotation.x = -0.55 * k;
+          P.legFL.rotation.x = -0.7 * k;
+          P.legFR.rotation.x = -0.7 * k;
+          P.trunk0.rotation.x = -1.2 * k;
+          P.trunk1.rotation.x = -0.5 * k;
+          P.earL.rotation.y = 0.9;
+          P.earR.rotation.y = -0.9;
+        } else if (st === ES.Recover && stT > 0.7) {
+          back.rotation.x = 0.06; // slam
+        } else if (st === ES.Sweep) {
+          const k = Math.min(1, (0.75 - stT) / 0.5);
+          P.head.rotation.y = -0.6 * k;
+          P.trunk0.rotation.x = -0.6 * k;
+          P.trunk1.rotation.x = -0.4 * k;
+        } else if (st === ES.Summon) {
+          P.trunk0.rotation.x = -1.4;
+          P.trunk1.rotation.x = -0.6 + Math.sin(t * 15) * 0.2;
+          back.rotation.x = -0.15;
+        }
+        break;
+      }
+    }
+  }
+}
+
+// ------------------------------------------------------------------------------------------ props
+
+const yellow = lam('#ffd93b');
+const brown = lam('#6b4a1e');
+const green = lam('#4cd964', { emissive: new THREE.Color('#1d8a2e') });
+
+function bananaCurve() {
+  return new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, 0, -0.2), new THREE.Vector3(0.09, 0, 0), new THREE.Vector3(0, 0, 0.2));
+}
+export const bananaGeo = new THREE.TubeGeometry(bananaCurve(), 8, 0.065, 6, false);
+
+export function bananaModel(level = 1) {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(bananaGeo, yellow));
+  g.add(mesh(G.sphereLo, brown, 0, 0, -0.2, 0.04));
+  g.add(mesh(G.sphereLo, level >= 2 ? green : brown, 0, 0, 0.2, level >= 2 ? 0.06 : 0.035));
+  return g;
+}
+
+const rangGeo = new THREE.TorusGeometry(0.32, 0.075, 6, 14, Math.PI * 0.95);
+const rangMats = [
+  lam('#ffd93b'),
+  lam('#ffcc33', { emissive: new THREE.Color('#a86f00') }),
+  lam('#fff27a', { emissive: new THREE.Color('#ffb800'), emissiveIntensity: 1.2 }),
+];
+export function rangModel(level = 1) {
+  const g = new THREE.Group();
+  const m = new THREE.Mesh(rangGeo, rangMats[Math.min(2, level - 1)]);
+  m.rotation.x = Math.PI / 2;
+  g.add(m);
+  g.add(mesh(G.sphereLo, brown, 0.32, 0, 0, 0.06));
+  g.add(mesh(G.sphereLo, brown, -0.32, 0, 0.02, 0.06));
+  g.scale.setScalar(level >= 3 ? 1.7 : level === 2 ? 1.2 : 1);
+  return g;
+}
+
+const peelMat = lam('#ffe066', { side: THREE.DoubleSide });
+const gooMat = lam('#b6ff3b', { emissive: new THREE.Color('#4d7a00') });
+export function peelModel(level = 1) {
+  const g = new THREE.Group();
+  g.add(mesh(G.sphereLo, brown, 0, 0.05, 0, 0.06));
+  for (let i = 0; i < 3; i++) {
+    const strip = pivot();
+    strip.rotation.y = (i / 3) * Math.PI * 2;
+    const s = mesh(G.box, peelMat, 0, 0.02, 0.18, 0.1, 0.02, 0.32);
+    s.rotation.x = -0.25;
+    strip.add(s);
+    g.add(strip);
+  }
+  if (level >= 2) g.add(mesh(G.sphereLo, gooMat, 0, 0.08, 0, 0.09));
+  return g;
+}
+
+export function spitModel() {
+  return mesh(G.sphereLo, basic('#9dff3b'), 0, 0, 0, 0.22);
+}
+
+export function batteryModel() {
+  const g = new THREE.Group();
+  g.add(mesh(G.cyl, lam('#2ecc71', { emissive: new THREE.Color('#0f6b35') }), 0, 0.45, 0, 0.28, 0.8, 0.28));
+  g.add(mesh(G.cyl, lam('#dddddd'), 0, 0.9, 0, 0.12, 0.12, 0.12));
+  g.add(mesh(G.box, basic('#ffe14d'), 0, 0.45, 0.285, 0.12, 0.35, 0.02));
+  return g;
+}

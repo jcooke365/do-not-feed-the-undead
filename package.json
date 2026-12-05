@@ -1,0 +1,37 @@
+{
+  "name": "do-not-feed-the-undead",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Mobile browser co-op FPS: a chimp vs zombie zoo animals with banana weapons.",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:server": "tsx watch server/index.ts",
+    "dev:client": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build && node scripts/build-server.mjs",
+    "start": "node dist/server/index.js",
+    "test": "vitest run",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "test:devices": "node tests/e2e/devices.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
+    "@types/three": "^0.187.0",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}
