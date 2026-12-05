@@ -1,7 +1,6 @@
 // Procedural canvas textures (no image assets).
 import * as THREE from 'three';
 import { BANDANAS } from '../../../shared/constants';
-import { BOXES, CIRCLES, ENCLOSURES, LAGOON, MAP_HALF, TRAM_PLATFORM } from '../../../shared/map';
 
 function canvas(w: number, h: number) {
   const c = document.createElement('canvas');
@@ -128,101 +127,6 @@ export function nameTagTex(name: string, color: string) {
   g.fillText(name, 128, 33);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
-/** The painted zoo ground: grass, cream paths, plaza, pools, tram tracks. */
-export function groundTex(size: number) {
-  const [c, g] = canvas(size, size);
-  const s = size / (MAP_HALF * 2);
-  const X = (x: number) => (x + MAP_HALF) * s;
-  const Z = (z: number) => (z + MAP_HALF) * s;
-  g.fillStyle = '#4caf50';
-  g.fillRect(0, 0, size, size);
-  // grass speckles
-  for (let i = 0; i < size * 6; i++) {
-    g.fillStyle = Math.random() < 0.5 ? 'rgba(30,110,40,0.35)' : 'rgba(140,210,90,0.25)';
-    g.fillRect(Math.random() * size, Math.random() * size, 2 * (size / 1024), 3 * (size / 1024));
-  }
-  const path = (pts: [number, number][], w: number) => {
-    g.strokeStyle = '#e9d8a6';
-    g.lineWidth = w * s;
-    g.lineCap = 'round';
-    g.lineJoin = 'round';
-    g.beginPath();
-    pts.forEach(([x, z], i) => (i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z))));
-    g.stroke();
-    g.strokeStyle = 'rgba(160,120,70,0.35)';
-    g.lineWidth = 0.5 * s;
-    g.stroke();
-  };
-  // main cross + ring paths
-  path([[0, 0], [0, -44]], 7);
-  path([[0, 0], [-34, 0], [-62, 0]], 7);
-  path([[0, 0], [30, 0], [34, -2]], 7);
-  path([[0, 0], [0, 30], [-26, 30], [-26, 34]], 7);
-  path([[0, 30], [20, 40], [42, 48]], 7);
-  path([[-50, -30], [-20, -36], [20, -36], [50, -30], [60, 0], [56, 30], [42, 48]], 5);
-  path([[-50, -30], [-62, 0], [-60, 30], [-40, 50], [-26, 52]], 5);
-  path([[-45, -5], [-44, -14], [-40, -26]], 4);
-  // plaza
-  g.fillStyle = '#f1e2b8';
-  g.beginPath();
-  g.arc(X(0), Z(0), 12 * s, 0, Math.PI * 2);
-  g.fill();
-  g.strokeStyle = '#d4b483';
-  g.lineWidth = 0.6 * s;
-  for (let r = 6; r <= 12; r += 3) {
-    g.beginPath();
-    g.arc(X(0), Z(0), r * s, 0, Math.PI * 2);
-    g.stroke();
-  }
-  // lagoon shore
-  g.fillStyle = '#f5e6c4';
-  g.beginPath();
-  g.arc(X(LAGOON.x), Z(LAGOON.z), (LAGOON.r + 2.5) * s, 0, Math.PI * 2);
-  g.fill();
-  // building floors
-  for (const b of BOXES) {
-    if (b.kind === 'building' || b.kind === 'tram') continue;
-  }
-  g.fillStyle = '#c9b18a';
-  g.fillRect(X(-14), Z(-64), 28 * s, 22 * s); // elephant house floor
-  g.fillStyle = '#9ec5d8';
-  g.fillRect(X(-58), Z(-4), 26 * s, 8 * s); // tunnel ice floor
-  g.fillStyle = '#d8c3e8';
-  g.fillRect(X(-36), Z(34), 20 * s, 16 * s); // gift shop floor
-  // tram platform + tracks
-  g.fillStyle = '#9aa0a8';
-  g.fillRect(X(TRAM_PLATFORM.minX), Z(TRAM_PLATFORM.minZ), (TRAM_PLATFORM.maxX - TRAM_PLATFORM.minX) * s, (TRAM_PLATFORM.maxZ - TRAM_PLATFORM.minZ) * s);
-  g.fillStyle = '#ffd23f';
-  g.fillRect(X(TRAM_PLATFORM.minX), Z(TRAM_PLATFORM.maxZ - 0.5), (TRAM_PLATFORM.maxX - TRAM_PLATFORM.minX) * s, 0.4 * s);
-  g.fillStyle = '#5b4636';
-  g.fillRect(X(0), Z(56), 70 * s, 6 * s);
-  g.fillStyle = '#c0c4cc';
-  g.fillRect(X(0), Z(56.8), 70 * s, 0.35 * s);
-  g.fillRect(X(0), Z(60.8), 70 * s, 0.35 * s);
-  // enclosure markings (Feeding Frenzy)
-  g.setLineDash([2 * s, 1.5 * s]);
-  g.strokeStyle = 'rgba(255,255,255,0.35)';
-  g.lineWidth = 0.4 * s;
-  for (const e of ENCLOSURES) {
-    g.beginPath();
-    g.arc(X(e.x), Z(e.z), e.r * s, 0, Math.PI * 2);
-    g.stroke();
-  }
-  g.setLineDash([]);
-  // dirt under trees
-  for (const c0 of CIRCLES) {
-    if (c0.kind !== 'tree') continue;
-    g.fillStyle = 'rgba(90,60,30,0.5)';
-    g.beginPath();
-    g.arc(X(c0.x), Z(c0.z), 1.8 * s, 0, Math.PI * 2);
-    g.fill();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
   return t;
 }
 

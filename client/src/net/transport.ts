@@ -80,7 +80,7 @@ export class SocketTransport implements Transport {
 }
 
 class LocalRecords implements Records {
-  private key = 'dnftu.records.v1';
+  private key = 'dnftu.records.v2';
   private read(): Record<string, number> {
     try {
       return JSON.parse(localStorage.getItem(this.key) || '{}');
@@ -88,15 +88,15 @@ class LocalRecords implements Records {
       return {};
     }
   }
-  get(kind: 'rush' | 'frenzy', n: number) {
-    return this.read()[`${kind}${n}`] ?? null;
+  get(kind: string, n: number) {
+    return this.read()[`${kind}|${n}`] ?? null;
   }
-  submit(kind: 'rush' | 'frenzy', n: number, v: number) {
+  submit(kind: string, n: number, v: number) {
     const d = this.read();
-    const c = d[`${kind}${n}`];
+    const c = d[`${kind}|${n}`];
     const better = c === undefined || (kind === 'rush' ? v < c : v > c);
     if (better) {
-      d[`${kind}${n}`] = v;
+      d[`${kind}|${n}`] = v;
       try {
         localStorage.setItem(this.key, JSON.stringify(d));
       } catch {

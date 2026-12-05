@@ -1,15 +1,16 @@
 // In-match HUD (plain DOM, cheap to update on phones).
-import { BANDANAS } from '../../../shared/constants';
-import { ARENAS, BOXES, CIRCLES, ENCLOSURES, FRUIT_CART, GENERATORS, LAGOON, TRAM_ZONE, areaName } from '../../../shared/map';
-import { shopOffers, WEAPONS, type WeaponId } from '../../../shared/weapons';
+import { BANDANAS, PLAYER_HP } from '../../../shared/constants';
+import { ARENAS, GENERATORS, TRAM_ZONE } from '../../../shared/map';
+import { landmarkName } from '../../../shared/maps/build';
+import { ammoPrice, armorCap, classicPrice } from '../../../shared/sim/economy';
+import { CART_ITEMS, PERKS, PRICES, WEAPON_IDS, WEAPONS, weaponName, type WeaponId } from '../../../shared/weapons';
 import { sfx } from '../audio/sfx';
 import type { Game } from '../game';
 import { settings } from '../settings';
+import { drawMap } from './mapdraw';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-
-const WEAPON_ICON: Record<WeaponId, string> = { blaster: '🍌', rang: '🪃', popper: '🥧' };
 
 export class Hud {
   shopOpen = false;
@@ -20,9 +21,10 @@ export class Hud {
   private bannerT: ReturnType<typeof setTimeout> | null = null;
   private mm = $<HTMLCanvasElement>('minimap');
   private mmBg: HTMLCanvasElement | null = null;
-  private mmRegion = '';
+  private mmKey = '';
   private lastShopKey = '';
-  send: (type: 'buy' | 'vote' | 'ready', data: any) => void = () => {};
+  private lastSlotsKey = '';
+  send: (type: 'buy' | 'ready', data: any) => void = () => {};
   game: Game | null = null;
 
   constructor() {
@@ -38,10 +40,6 @@ export class Hud {
       this.send('ready', {});
       $('btn-ready').classList.add('done');
       $('btn-ready').textContent = '✓ Ready';
-    });
-    $('vote-panel').addEventListener('click', (e) => {
-      const b = (e.target as HTMLElement).closest('[data-enc]') as HTMLElement | null;
-      if (b) this.send('vote', { enc: Number(b.dataset.enc) });
     });
     $('shop-items').addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('[data-item]') as HTMLButtonElement | null;
@@ -67,14 +65,29 @@ export class Hud {
     this.toastT = setTimeout(() => t.classList.remove('show'), ms);
   }
 
-  banner(text: string, sub?: string) {
+  banner(text: string, sub?: string, cls = '') {
     const b = $('banner');
+    b.className = cls;
     b.innerHTML = `<div class="big">${esc(text)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}`;
-    b.classList.remove('show');
     void b.offsetWidth;
     b.classList.add('show');
     if (this.bannerT) clearTimeout(this.bannerT);
-    this.bannerT = setTimeout(() => b.classList.remove('show'), 2800);
+    this.bannerT = setTimeout(() => b.classList.remove('show'), 3000);
+  }
+
+  /** Round start: the big hand-painted round number. */
+  round(n: number, text: string, kind: 'normal' | 'elite' | 'boss', survival: boolean) {
+    if (!survival) {
+      this.banner(text);
+      return;
+    }
+    const sub = kind === 'boss' ? `BOSS ROUND · ${text}` : kind === 'elite' ? `ELITE ROUND · ${text}` : text;
+    this.banner(`ROUND ${n}`, sub, `round ${kind}`);
+    const r = $('round');
+    r.textContent = String(n);
+    r.classList.remove('pop');
+    void r.offsetWidth;
+    r.classList.add('pop');
   }
 
   feed(text: string, cls = '') {
@@ -97,7 +110,6 @@ export class Hud {
   }
 
   damageFrom(angWorld: number, yaw: number, d: number) {
-    // angle of the source relative to where the chimp is facing (0 = straight ahead)
     const rel = -(angWorld - (yaw + Math.PI));
     const el = document.createElement('div');
     el.className = 'dmg-arc';
@@ -111,27 +123,26 @@ export class Hud {
     v.classList.add('show');
   }
 
-  bucksPop(amt: number) {
+  bucksPop(_amt: number) {
     const b = $('bucks');
     b.classList.remove('pop');
     void b.offsetWidth;
     b.classList.add('pop');
-    void amt;
   }
 
   onBought(item: string) {
-    if (item === 'heal') this.toast('🥤 Banana Smoothie! Full health.');
-    else {
-      const [w, l] = item.split(':') as [WeaponId, string];
-      const lv = WEAPONS[w].levels[Number(l) - 1];
-      this.toast(`✨ ${lv.title}: ${lv.effect}`, 3200);
-    }
+    if (item === 'heal') this.toast('🥗 Fruit Salad! Full health.');
+    else if (item === 'armor') this.toast('🥥 Coconut armor +50');
+    else if (item === 'ammo') this.toast('📦 Ammo refilled');
+    else if (item === 'ripe') this.toast('✨ Ripened!');
+    else if ((WEAPON_IDS as string[]).includes(item)) this.toast(`🛒 ${WEAPONS[item as WeaponId].name}: ${WEAPONS[item as WeaponId].desc}`, 3200);
     this.lastShopKey = '';
   }
 
   toggleShop(g: Game) {
     if (this.shopOpen) this.closeShop();
     else if (g.canShop) this.openShop();
+    else if (g.latest?.md.surv) this.toast('Walk up to the 🛒 Fruit Cart and press USE');
     else this.toast('The fruit cart opens between waves, or visit it at the Banana Fountain 🍌');
   }
   openShop() {
@@ -147,61 +158,99 @@ export class Hud {
 
   private renderShop(g: Game) {
     const md = g.latest?.md;
+    const surv = !!md?.surv;
     const mul = md?.priceMul ?? 1;
-    const key = `${g.bucks}|${JSON.stringify(g.levels)}|${mul}|${g.hp}`;
+    const w = g.weapon;
+    const key = `${g.bucks}|${g.hp}|${g.armor}|${w.id}|${w.ripe}|${w.ammo}|${w.reserve}|${mul}|${g.slots.map((s) => s?.id).join()}`;
     if (key === this.lastShopKey) return;
     this.lastShopKey = key;
     $('shop-bucks').textContent = `🍌 ${g.bucks} Banana Bucks`;
-    $('shop-sale').style.display = mul < 1 ? 'block' : 'none';
-    const offers = shopOffers(g.levels, mul);
-    $('shop-items').innerHTML = offers
+    $('shop-sale').style.display = !surv && mul < 1 ? 'block' : 'none';
+    type Row = { item: string; icon: string; kind: string; title: string; effect: string; price: number; block?: string };
+    const rows: Row[] = [];
+    const cap = g.perks.includes('thick') ? 200 : 100;
+    if (surv) {
+      const full = w.infinite || (w.ammo >= w.stats.mag && w.reserve >= w.stats.reserve);
+      rows.push({ item: 'ammo', icon: CART_ITEMS.ammo.icon, kind: 'Ammo', title: `${CART_ITEMS.ammo.name}: ${weaponName(w.id, w.ripe)}`, effect: CART_ITEMS.ammo.effect, price: ammoPrice(w.id, w.ripe), block: w.infinite ? 'NEVER DRY' : full ? 'FULL' : undefined });
+      rows.push({ item: 'armor', icon: CART_ITEMS.armor.icon, kind: 'Armor', title: `${CART_ITEMS.armor.name} (${g.armor}/${armorCap({ has: (k) => g.perks.includes(k) })})`, effect: CART_ITEMS.armor.effect, price: PRICES.armor, block: g.armor >= cap ? 'FULL' : undefined });
+      rows.push({ item: 'heal', icon: CART_ITEMS.heal.icon, kind: 'Snack', title: CART_ITEMS.heal.name, effect: CART_ITEMS.heal.effect, price: PRICES.heal, block: g.hp >= PLAYER_HP ? 'FULL HP' : undefined });
+    } else {
+      for (const id of WEAPON_IDS) {
+        const d = WEAPONS[id];
+        if (d.source !== 'kiosk') continue;
+        const own = g.slots.some((s) => s?.id === id);
+        rows.push({ item: id, icon: d.icon, kind: d.role, title: d.name, effect: d.desc + (g.slots[0] && g.slots[1] && !own ? ` Replaces your ${w.def.name}.` : ''), price: classicPrice(id, mul), block: own ? 'OWNED' : undefined });
+      }
+      rows.push({ item: 'ripe', icon: '✨', kind: 'Ripen what you hold', title: weaponName(w.id, true), effect: w.def.ripe.effect, price: classicPrice('ripe', mul), block: w.ripe ? 'RIPE' : undefined });
+      rows.push({ item: 'armor', icon: CART_ITEMS.armor.icon, kind: 'Armor', title: `${CART_ITEMS.armor.name} (${g.armor}/100)`, effect: CART_ITEMS.armor.effect, price: classicPrice('armor', mul), block: g.armor >= 100 ? 'FULL' : undefined });
+      rows.push({ item: 'heal', icon: CART_ITEMS.heal.icon, kind: 'Snack', title: CART_ITEMS.heal.name, effect: CART_ITEMS.heal.effect, price: classicPrice('heal', mul), block: g.hp >= PLAYER_HP ? 'FULL HP' : undefined });
+    }
+    $('shop-items').innerHTML = rows
       .map((o) => {
-        const icon = o.weapon ? WEAPON_ICON[o.weapon] : '🥤';
-        const cur = o.weapon ? g.levels[o.weapon] : 0;
-        const max = o.weapon ? WEAPONS[o.weapon].levels.length : 0;
-        const pips = o.weapon ? Array.from({ length: max }, (_, i) => `<i class="${i < cur ? 'on' : ''}"></i>`).join('') : '';
         const afford = g.bucks >= o.price;
-        const label = o.maxed ? 'MAXED' : o.item === 'heal' ? (g.hp >= 100 ? 'FULL HP' : `${o.price} 🍌`) : `${o.price} 🍌`;
-        const disabled = o.maxed || !afford || (o.item === 'heal' && g.hp >= 100);
-        const kind = o.weapon ? (o.owned ? 'UPGRADE' : 'UNLOCK') : 'HEAL';
-        return `<div class="shop-item ${o.maxed ? 'maxed' : ''}">
-          <div class="si-icon">${icon}</div>
+        const disabled = !!o.block || !afford;
+        return `<div class="shop-item ${o.block ? 'maxed' : ''}">
+          <div class="si-icon">${o.icon}</div>
           <div class="si-body">
-            <div class="si-kind">${o.weapon ? esc(WEAPONS[o.weapon].name) : 'Snack'} ${pips ? `<span class="pips">${pips}</span>` : ''}</div>
-            <div class="si-title">${o.maxed ? '' : `<span class="tag">${kind}</span>`} ${esc(o.title)}</div>
+            <div class="si-kind">${esc(o.kind)}</div>
+            <div class="si-title">${esc(o.title)}</div>
             <div class="si-effect">${esc(o.effect)}</div>
           </div>
-          <button class="si-buy ${afford ? '' : 'poor'}" data-item="${o.item}" ${disabled ? 'disabled' : ''}>${label}</button>
+          <button class="si-buy ${afford ? '' : 'poor'}" data-item="${o.item}" ${disabled ? 'disabled' : ''}>${o.block ?? `${o.price} 🍌`}</button>
         </div>`;
       })
       .join('');
   }
 
+  private renderSlots(g: Game) {
+    const parts = g.slots.map((w, i) => {
+      if (!w) return `<div class="slot empty" data-slot="${i}"><span class="ic">＋</span><div><b>Empty hand</b><small>Kiosk or crate</small></div></div>`;
+      const sel = i === g.slot;
+      const res = w.infinite ? '∞' : String(w.reserve);
+      const ammo = w.reloading ? '<span class="reloading">RELOADING…</span>' : `<b class="am ${w.ammo === 0 ? 'zero' : ''}">${w.ammo}</b><small>/ ${res}</small>`;
+      const heat = w.def.fire === 'spin' ? `<div class="heat"><i style="width:${Math.round(w.heat * 100)}%" class="${w.lockT > 0 ? 'lock' : ''}"></i></div>` : '';
+      return `<div class="slot ${sel ? 'sel' : ''} ${w.ripe ? 'ripe' : ''}" data-slot="${i}"><span class="ic">${w.def.icon}</span><div><div class="nm">${esc(weaponName(w.id, w.ripe))}</div><div class="ammo">${ammo}</div>${heat}</div></div>`;
+    });
+    const key = parts.join('');
+    if (key !== this.lastSlotsKey) {
+      this.lastSlotsKey = key;
+      $('slots').innerHTML = key;
+    }
+  }
+
   update(g: Game, dt: number) {
     this.game = g;
-    // crosshair
     this.hitT -= dt;
     const x = $('xhair');
     if (this.hitT <= 0) x.classList.remove('hit', 'weak', 'kill');
     x.classList.toggle('on-target', !!g.aim);
+    const ch = $('charge');
+    ch.style.display = g.charge > 0 || g.spin > 0 ? 'block' : 'none';
+    if (g.charge > 0 || g.spin > 0) (ch.firstElementChild as HTMLElement).style.width = `${Math.round(Math.max(g.charge, g.spin) * 100)}%`;
     this.textT -= dt;
     if (this.textT > 0) return;
     this.textT = 0.1;
     const s = g.latest;
     if (!s) return;
     const md = s.md;
+    const sv = md.surv;
     const me = s.pl.find((p) => p.id === g.me);
 
-    // health + bucks
+    // health, armor, bucks, perks
     const hp = Math.max(0, g.hp);
     $('hp-fill').style.width = `${hp}%`;
     $('hp-fill').className = hp < 30 ? 'low' : hp < 60 ? 'mid' : '';
     $('hp-text').textContent = `${hp}`;
+    const cap = g.perks.includes('thick') ? 200 : 100;
+    $('armor').style.display = g.armor > 0 ? 'block' : 'none';
+    (($('armor').firstElementChild as HTMLElement).style.width = `${Math.min(100, (g.armor / cap) * 100)}%`);
     $('bucks').textContent = `🍌 ${g.bucks}`;
-    const area = areaName(g.x, g.z);
-    $('area').textContent = `📍 ${area}`;
+    $('perks').innerHTML = g.perks.map((k) => `<i style="background:${PERKS[k].color}" title="${esc(PERKS[k].name)}">${PERKS[k].icon}</i>`).join('');
+    $('area').textContent = `📍 ${g.place}`;
+    $('round').style.display = sv ? 'block' : 'none';
+    if (sv && $('round').textContent !== String(sv.round)) $('round').textContent = String(sv.round);
 
-    // objective
+    // objective + boss
     $('obj').textContent = md.obj;
     $('obj-sub').textContent = md.sub ?? '';
     const boss = md.boss;
@@ -211,42 +260,52 @@ export class Hud {
       $('boss-fill').style.width = `${(boss.hp / boss.max) * 100}%`;
     }
 
-    // weapon panel
-    const w = g.weaponInfo();
-    $('w-name').textContent = `${WEAPON_ICON[w.id]} ${w.title}`;
-    $('w-ammo').innerHTML = w.reloading
-      ? '<span class="reloading">PEELING…</span>'
-      : Array.from({ length: w.mag }, (_, i) => `<i class="${i < w.ammo ? 'on' : ''}"></i>`).join('');
-    $('w-lv').textContent = `Lv ${w.level}`;
-    const owned = (['blaster', 'rang', 'popper'] as WeaponId[]).filter((q) => g.levels[q] > 0);
-    $('btn-swap').innerHTML = `<span>${WEAPON_ICON[owned[(owned.indexOf(w.id) + 1) % owned.length] ?? 'blaster']}</span><small>SWAP</small>`;
-    $('btn-swap').classList.toggle('dim', owned.length < 2);
+    // weapon slots + swap button
+    this.renderSlots(g);
+    const other = g.slots[1 - g.slot];
+    $('btn-swap').innerHTML = `<span>${other ? other.def.icon : '✋'}</span><small>SWAP</small>`;
+    $('btn-swap').classList.toggle('dim', !other);
+
+    // USE prompt
+    const p = g.promptNow;
+    const pr = $('prompt');
+    const useBtn = $('btn-use');
+    if (p && g.st === 'alive' && !this.shopOpen) {
+      pr.style.display = 'block';
+      pr.className = p.can ? '' : 'cant';
+      const price = p.price > 0 ? `<span class="pp ${g.bucks >= p.price ? '' : 'poor'}">${p.price} 🍌</span>` : '';
+      let bar = '';
+      if ((p.kind === 'gate' || p.kind === 'route') && sv) {
+        const gd = g.world.def.gates.find((q) => q.id === p.id);
+        if (gd) {
+          const paid = sv.paid[gd.id] ?? 0;
+          bar = `<div class="pool"><i style="width:${Math.round((paid / gd.price) * 100)}%"></i><span>${paid} / ${gd.price} pooled · ${gd.price - paid} to go</span></div>`;
+        }
+      }
+      const key = g.input.touchMode ? 'USE' : 'E';
+      pr.innerHTML = `<div class="pt">${esc(p.title)}</div><div class="pa"><kbd>${key}</kbd> ${esc(p.action)}${p.hold ? ' (hold)' : ''} ${price}</div><div class="pe">${esc(p.effect)}</div>${bar}`;
+      useBtn.style.display = sv ? 'flex' : 'none';
+      useBtn.classList.toggle('dim', !p.can);
+    } else {
+      pr.style.display = 'none';
+      useBtn.style.display = 'none';
+    }
 
     // shop
     const canShop = g.canShop;
-    $('btn-shop').style.display = canShop ? 'flex' : 'none';
+    $('btn-shop').style.display = canShop && !sv ? 'flex' : 'none';
     $('btn-shop-top').classList.toggle('glow', canShop);
     if (this.shopOpen) {
       if (!canShop) this.closeShop();
       else this.renderShop(g);
     }
 
-    // intermission: ready + votes
+    // trader break: ready up
     const inter = s.ph === 'intermission';
     $('btn-ready').style.display = inter ? 'block' : 'none';
     if (inter && !md.ready.includes(g.me)) {
       $('btn-ready').classList.remove('done');
-      $('btn-ready').textContent = `Ready (${md.ready.length}/${s.pl.filter((p) => p.c).length}) ▶`;
-    }
-    const fr = md.frenzy;
-    $('vote-panel').style.display = fr && inter ? 'flex' : 'none';
-    if (fr && inter) {
-      const counts = [0, 0, 0, 0];
-      Object.values(fr.votes).forEach((v) => counts[v]++);
-      const mine = fr.votes[g.me];
-      $('vote-panel').innerHTML =
-        `<div class="vp-title">Vote: where do we defend?</div>` +
-        ENCLOSURES.map((e) => `<button data-enc="${e.id}" class="${mine === e.id ? 'mine' : ''} ${fr.enc === e.id ? 'current' : ''}">${esc(e.name)}<b>${counts[e.id] || ''}</b></button>`).join('');
+      $('btn-ready').textContent = `Ready (${md.ready.length}/${s.pl.filter((q) => q.c).length}) ▶`;
     }
 
     // tram boarding panel
@@ -257,29 +316,31 @@ export class Hud {
       tp.innerHTML =
         `<div class="tp-title">🚋 LAST TRAM ${tram.st === 'open' ? `· leaves in ${tram.countdown}s` : '· arriving'}</div>` +
         s.pl
-          .map((p) => {
-            const aboard = tram.aboard.includes(p.id);
+          .map((q) => {
+            const aboard = tram.aboard.includes(q.id);
             const cx = (TRAM_ZONE.minX + TRAM_ZONE.maxX) / 2,
               cz = (TRAM_ZONE.minZ + TRAM_ZONE.maxZ) / 2;
-            const dist = Math.round(Math.hypot(p.x - cx, p.z - cz));
+            const dist = Math.round(Math.hypot(q.x - cx, q.z - cz));
             const status = aboard
               ? '<span class="ok">✅ Aboard</span>'
-              : p.st === 'down'
-                ? `<span class="bad">🆘 Downed at ${esc(areaName(p.x, p.z))}: revive!</span>`
-                : p.st === 'dead'
+              : q.st === 'down'
+                ? `<span class="bad">🆘 Downed at ${esc(landmarkName(g.world.def, q.x, q.z, q.y))}: revive!</span>`
+                : q.st === 'dead'
                   ? '<span class="dead">💀 Eliminated</span>'
                   : `<span class="warn">🏃 Needs to board · ${dist}m</span>`;
-            return `<div class="tp-row"><i style="background:${BANDANAS[p.b]?.color}"></i>${esc(p.n)}${p.id === g.me ? ' (you)' : ''} ${status}</div>`;
+            return `<div class="tp-row"><i style="background:${BANDANAS[q.b]?.color}"></i>${esc(q.n)}${q.id === g.me ? ' (you)' : ''} ${status}</div>`;
           })
           .join('');
     } else tp.style.display = 'none';
 
     // teammates
-    const mates = s.pl.filter((p) => p.id !== g.me);
+    const mates = s.pl.filter((q) => q.id !== g.me);
     $('team').innerHTML = mates
-      .map((p) => {
-        const st = !p.c ? '📵 reconnecting' : p.st === 'down' ? `🆘 DOWN ${p.dt}s` : p.st === 'dead' ? '💀' : `${p.hp}♥`;
-        return `<div class="mate ${p.st} ${p.c ? '' : 'away'}"><i style="background:${BANDANAS[p.b]?.color}"></i><div><b>${esc(p.n)}</b> <span>${st}</span><small>${esc(areaName(p.x, p.z))}</small></div></div>`;
+      .map((q) => {
+        const st = !q.c ? '📵 reconnecting' : q.st === 'down' ? `🆘 DOWN ${q.dt}s` : q.st === 'dead' ? '💀' : `${q.hp}♥${q.ar ? ` 🥥${q.ar}` : ''}`;
+        const wq = q.w[q.s];
+        const wi = wq ? WEAPONS[WEAPON_IDS[wq[0]]].icon : '';
+        return `<div class="mate ${q.st} ${q.c ? '' : 'away'}"><i style="background:${BANDANAS[q.b]?.color}"></i><div><b>${esc(q.n)}</b> <span>${st}</span> ${wi}${sv ? ` <em>🍌${q.bk}</em>` : ''}<small>${esc(landmarkName(g.world.def, q.x, q.z, q.y))}</small></div></div>`;
       })
       .join('');
 
@@ -297,6 +358,8 @@ export class Hud {
     $('revive-hint').style.display = near && g.st === 'alive' ? 'block' : 'none';
     if (near) $('revive-hint').innerHTML = `💪 Reviving ${esc(near.n)}… stay close <div class="rv"><i style="width:${Math.round(near.rv * 100)}%"></i></div>`;
     $('carry').style.display = g.carrying >= 0 ? 'block' : 'none';
+    $('double').style.display = sv && sv.doubleT > 0 ? 'block' : 'none';
+    if (sv && sv.doubleT > 0) $('double').textContent = `🍨 Banana Split: double Bucks ${Math.ceil(sv.doubleT)}s`;
 
     $('fps').style.display = settings.showFps ? 'block' : 'none';
     if (settings.showFps) $('fps').textContent = `${Math.round(g.fps)} fps · ${g.renderer.info.render.calls} draws`;
@@ -308,70 +371,47 @@ export class Hud {
     const s = g.latest!;
     const ctx = c.getContext('2d')!;
     const W = c.width;
-    // which region are we in?
+    const md = s.md;
+    const def = g.world.def;
     let cx = 0,
       cz = 0,
-      half = 70,
-      region = 'zoo';
-    for (const [k, a] of Object.entries(ARENAS)) {
-      if (Math.hypot(g.x - a.x, g.z - a.z) < 60) {
-        cx = a.x;
-        cz = a.z;
-        half = a.r + 4;
-        region = k;
+      half = def.half,
+      region = 'main';
+    if (!md.surv) {
+      half = 70;
+      for (const [k, a] of Object.entries(ARENAS)) {
+        if (Math.hypot(g.x - a.x, g.z - a.z) < 60) {
+          cx = a.x;
+          cz = a.z;
+          half = a.r + 4;
+          region = k;
+        }
       }
     }
     const sc = W / (half * 2);
     const X = (x: number) => (x - cx + half) * sc;
     const Z = (z: number) => (z - cz + half) * sc;
-    if (region !== this.mmRegion || !this.mmBg) {
-      this.mmRegion = region;
+    const key = `${def.id}|${g.rules}|${region}|${md.open.join(',')}`;
+    if (key !== this.mmKey || !this.mmBg) {
+      this.mmKey = key;
       const bg = document.createElement('canvas');
       bg.width = bg.height = W;
-      const b = bg.getContext('2d')!;
-      b.fillStyle = 'rgba(30,60,35,0.85)';
-      b.fillRect(0, 0, W, W);
-      if (region === 'zoo') {
-        b.fillStyle = 'rgba(255,140,200,0.8)';
-        b.beginPath();
-        b.arc(X(LAGOON.x), Z(LAGOON.z), LAGOON.r * sc, 0, Math.PI * 2);
-        b.fill();
-        for (const bx of BOXES) {
-          if (Math.abs(bx.minX) > 100) continue;
-          b.fillStyle = bx.kind === 'hedge' ? '#2e7d32' : bx.kind === 'water' ? '#4fc3f7' : bx.kind === 'tram' ? '#e53935' : '#d7ccc8';
-          b.fillRect(X(bx.minX), Z(bx.minZ), Math.max(1, (bx.maxX - bx.minX) * sc), Math.max(1, (bx.maxZ - bx.minZ) * sc));
-        }
-        b.fillStyle = '#90caf9';
-        b.beginPath();
-        b.arc(X(0), Z(0), 4.6 * sc, 0, Math.PI * 2);
-        b.fill();
-        for (const ci of CIRCLES) if (ci.kind === 'tree') {
-          b.fillStyle = '#1b5e20';
-          b.fillRect(X(ci.x) - 1, Z(ci.z) - 1, 2, 2);
-        }
-        b.font = 'bold 9px system-ui';
-        b.fillStyle = '#ffd23f';
-        b.fillText('🍌', X(FRUIT_CART.x) - 5, Z(FRUIT_CART.z) + 4);
-      } else {
-        b.strokeStyle = '#d7ccc8';
-        b.lineWidth = 3;
-        b.beginPath();
-        if (region === 'rhino') b.rect(X(cx - half + 4), Z(cz - half + 4), (half - 4) * 2 * sc, (half - 4) * 2 * sc);
-        else b.arc(W / 2, W / 2, (half - 4) * sc, 0, Math.PI * 2);
-        b.stroke();
-      }
+      drawMap(bg.getContext('2d')!, def, g.rules, { size: W, cx, cz, half, open: new Set(md.open) });
       this.mmBg = bg;
     }
     ctx.clearRect(0, 0, W, W);
     ctx.drawImage(this.mmBg, 0, 0);
-    const md = s.md;
-    if (md.frenzy && region === 'zoo') {
-      const e = ENCLOSURES[md.frenzy.enc];
-      ctx.strokeStyle = '#ffd23f';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(X(e.x), Z(e.z), e.r * sc, 0, Math.PI * 2);
-      ctx.stroke();
+    const sv = md.surv;
+    if (sv) {
+      // crate
+      const cr = def.interact.find((i) => i.id === sv.crate.spot);
+      if (cr) {
+        ctx.font = 'bold 11px system-ui';
+        ctx.fillText('❓', X(cr.x) - 6, Z(cr.z) + 4);
+      }
+      // active entrances pulse
+      ctx.fillStyle = `rgba(255,60,60,${0.5 + Math.sin(performance.now() / 200) * 0.4})`;
+      for (const e of def.entrances) if (sv.zones.includes(e.zone) && s.ph === 'wave') ctx.fillRect(X(e.x) - 2.5, Z(e.z) - 2.5, 5, 5);
     }
     if (md.blackout) {
       GENERATORS.forEach((gn, i) => {
@@ -392,8 +432,8 @@ export class Hud {
     }
     ctx.fillStyle = '#ff3b30';
     for (const e of s.en) {
-      const big = e[1] >= 3;
-      const r = big ? 4 : 2;
+      const big = (e[10] & 16) !== 0 || e[6] > 0 && e[1] >= 3;
+      const r = big ? 3.5 : 2;
       ctx.fillRect(X(e[2] / 10) - r, Z(e[3] / 10) - r, r * 2, r * 2);
     }
     for (const p of s.pl) {
@@ -408,7 +448,6 @@ export class Hud {
         ctx.stroke();
       }
     }
-    // me: arrow
     ctx.save();
     ctx.translate(X(g.x), Z(g.z));
     ctx.rotate(-g.yaw);

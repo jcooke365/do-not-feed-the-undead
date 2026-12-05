@@ -4,7 +4,7 @@
 // Desktop: pointer-lock mouse look + WASD.
 import { settings } from '../settings';
 
-type Role = 'stick' | 'look' | 'fire' | 'btn';
+type Role = 'stick' | 'look' | 'fire' | 'btn' | 'use';
 
 export class Input {
   moveX = 0; // strafe -1..1
@@ -20,6 +20,10 @@ export class Input {
   swapNext = false;
   selectWeapon = -1;
   shop = false;
+  use = false;
+  useHeld = false;
+  private touchUse = false;
+  private keyUse = false;
   touchMode = false;
   enabled = false;
   private keys = new Set<string>();
@@ -68,7 +72,11 @@ export class Input {
           else if (b === 'reload') this.reload = true;
           else if (b === 'swap') this.swapNext = true;
           else if (b === 'shop') this.shop = true;
-          this.roles.set(id, { role: 'btn', x, y, sx: x, sy: y });
+          else if (b === 'use') {
+            this.use = true;
+            this.touchUse = true;
+          }
+          this.roles.set(id, { role: b === 'use' ? 'use' : 'btn', x, y, sx: x, sy: y });
           setTimeout(() => el.classList.remove('pressed'), 120);
         }
         return;
@@ -118,6 +126,9 @@ export class Input {
       if (r.role === 'stick') {
         this.moveX = this.moveY = 0;
         this.stickBase.style.display = 'none';
+      } else if (r.role === 'use') {
+        if (![...this.roles.values()].some((q) => q.role === 'use')) this.touchUse = false;
+        L.querySelector('[data-btn="use"]')?.classList.remove('pressed');
       } else if (r.role === 'fire') {
         if (![...this.roles.values()].some((q) => q.role === 'fire')) this.touchFire = false;
         L.querySelector('[data-btn="fire"]')?.classList.remove('pressed');
@@ -206,17 +217,28 @@ export class Input {
         this.jump = true;
         e.preventDefault();
       } else if (k === 'r') this.reload = true;
-      else if (k === 'q' || k === 'e') this.swapNext = true;
-      else if (k === '1' || k === '2' || k === '3') this.selectWeapon = Number(k) - 1;
+      else if (k === 'q') this.swapNext = true;
+      else if (k === 'e' || k === 'f') {
+        if (!e.repeat) this.use = true;
+        this.keyUse = true;
+      } else if (k === '1' || k === '2') this.selectWeapon = Number(k) - 1;
       else if (k === 'b' || k === 'tab') {
         this.shop = true;
         e.preventDefault();
       }
     });
-    window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
+    window.addEventListener('keyup', (e) => {
+      const k = e.key.toLowerCase();
+      this.keys.delete(k);
+      if (k === 'e' || k === 'f') this.keyUse = false;
+    });
+    window.addEventListener('wheel', (e) => {
+      if (this.enabled && this.locked && Math.abs(e.deltaY) > 10) this.swapNext = true;
+    }, { passive: true });
     window.addEventListener('blur', () => {
       this.keys.clear();
       this.mouseFire = false;
+      this.keyUse = false;
     });
   }
 
@@ -239,6 +261,7 @@ export class Input {
       }
     }
     this.fireHeld = this.touchFire || this.mouseFire;
+    this.useHeld = this.touchUse || this.keyUse;
   }
 
   consumeLook() {
@@ -249,8 +272,8 @@ export class Input {
   }
 
   consumeEdges() {
-    const r = { jump: this.jump, reload: this.reload, swap: this.swapNext, select: this.selectWeapon, shop: this.shop };
-    this.jump = this.reload = this.swapNext = this.shop = false;
+    const r = { jump: this.jump, reload: this.reload, swap: this.swapNext, select: this.selectWeapon, shop: this.shop, use: this.use };
+    this.jump = this.reload = this.swapNext = this.shop = this.use = false;
     this.selectWeapon = -1;
     return r;
   }
@@ -259,6 +282,7 @@ export class Input {
     this.roles.clear();
     this.moveX = this.moveY = 0;
     this.touchFire = this.mouseFire = false;
+    this.touchUse = this.keyUse = false;
     this.stickBase.style.display = 'none';
     this.touchLayer.querySelectorAll('.pressed').forEach((e) => e.classList.remove('pressed'));
   }

@@ -28,14 +28,18 @@
       <div class="tbtn" id="btn-swap" data-btn="swap"><span>🪃</span><small>SWAP</small></div>
       <div class="tbtn" id="btn-reload" data-btn="reload"><span>⟳</span><small>PEEL</small></div>
       <div class="tbtn" id="btn-shop" data-btn="shop"><span>🛒</span><small>CART</small></div>
+      <div class="tbtn" id="btn-use" data-btn="use"><span>✋</span><small>USE</small></div>
       <div id="touch-hint">Left thumb: move · Right side: swipe to look</div>
     </div>
 
     <!-- HUD -->
     <div id="hud" class="hidden">
       <div id="hud-tl">
+        <div id="round" title="Round">1</div>
         <div id="hp"><div id="hp-fill"></div><span id="hp-text">100</span></div>
+        <div id="armor"><i></i></div>
         <div id="bucks">🍌 0</div>
+        <div id="perks"></div>
         <canvas id="minimap" width="132" height="132"></canvas>
         <div id="area">📍</div>
       </div>
@@ -55,9 +59,11 @@
       <div id="dmg-ind"></div>
       <div id="vignette"></div>
       <div id="banner"></div>
-      <div id="weapon"><div id="w-name"></div><div id="w-row"><span id="w-lv"></span><div id="w-ammo"></div></div></div>
+      <div id="slots"></div>
+      <div id="charge"><i></i></div>
+      <div id="prompt"></div>
+      <div id="double"></div>
       <div id="tram-panel"></div>
-      <div id="vote-panel"></div>
       <button id="btn-ready">Ready ▶</button>
       <div id="down-ov"></div>
       <div id="revive-hint"></div>
@@ -101,6 +107,11 @@
         <div id="players"></div>
         <div class="lbl">MODE <span id="mode-note"></span></div>
         <div id="modes"></div>
+        <div id="map-pick">
+          <div class="lbl">MAP <span>(host picks)</span></div>
+          <div id="maps"></div>
+          <div id="map-info"></div>
+        </div>
         <div id="lobby-bandana" class="field">Your bandana <div id="bandanas2" class="bandanas"></div></div>
         <div class="btns row">
           <button id="b-start" class="big">▶ Start</button>
@@ -115,7 +126,7 @@
         <div class="sheet-head"><h2>🍌 Fruit Cart</h2><span id="shop-bucks"></span><button id="shop-close" class="ibtn">✕</button></div>
         <div id="shop-sale">🔥 FRUIT-CART SALE: everything half price!</div>
         <div id="shop-items"></div>
-        <p class="hint">Each chimp buys their own upgrades. Prices and effects are shown before you buy.</p>
+        <p class="hint">Bucks are your own. Weapons are sold at kiosks around the map, the ❓ crate gives a random one, and the ✨ Ripening Press (needs power) upgrades the weapon in your hands.</p>
       </div>
     </div>
 
@@ -146,13 +157,17 @@
         <div class="sheet-head"><h2>❓ How to play</h2><button id="howto-close" class="ibtn">✕</button></div>
         <div class="howto">
           <p><b>Phone:</b> left thumb moves, swipe the right side to look. Hold 🍌 FIRE and <i>drag it</i> to keep aiming while you shoot. Jump, swap and peel (reload) buttons sit by your right thumb.</p>
-          <p><b>Desktop:</b> click to lock the mouse, WASD to move, Space to jump, Q or 1–3 to swap, R to reload, B for the fruit cart.</p>
+          <p><b>Desktop:</b> click to lock the mouse, WASD to move, Space to jump, Q / mouse wheel / 1–2 to swap, R to reload, E (or F) to USE.</p>
+          <p><b>Feeding Frenzy:</b> earn Bucks for hits, kills, assists, revives and healing. Walk up to a barricade and hold USE to chip in (the team pools toward the price). Buy fruit weapons at kiosks, roll the ❓ Mystery Produce Crate, find the ⚡ power switch, then upgrade at the ✨ Ripening Press and drink perks. A trader break follows each round; tap Ready to skip it.</p>
           <p><b>Learn the attacks:</b></p>
           <ul>
             <li>🐧 <b>Penguins</b> crouch and wobble, then slide belly-first. <b>Sidestep</b> and they overshoot.</li>
             <li>🦩 <b>Flamingos</b> pull their heads back before spitting. Keep moving.</li>
             <li>🦏 <b>Rhinos</b> scrape a hoof (red lane on the ground), then charge. Dodge so they <b>hit a wall</b>: they get stunned and take double damage.</li>
             <li>🐘 <b>The zombie elephant</b> rears up on both front feet. <b>Jump</b> the shockwave.</li>
+            <li>🐢 <b>Tortoises</b> shield the penguins behind them. Flank them, or flip them with a Bunch Breaker shockwave.</li>
+            <li>🐒 <b>Howlers</b> stop and howl to call reinforcements. Hit them hard to interrupt.</li>
+            <li>🐺 <b>Hyenas</b> cackle, circle and lunge from the side.</li>
           </ul>
           <p><b>Teamwork:</b> stand next to a downed chimp to revive them. Everyone earns 🍌 Banana Bucks for every elimination and objective.</p>
         </div>

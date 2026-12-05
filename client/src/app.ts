@@ -7,6 +7,29 @@ import { Input } from './input/input';
 import { LocalTransport, SocketTransport, type Transport } from './net/transport';
 import { loadSession, saveSession, saveSettings, settings } from './settings';
 import { Hud } from './ui/hud';
+import { MAPS } from '../../shared/maps';
+import { MAP_IDS, type MapId } from '../../shared/world/types';
+import { drawMap } from './ui/mapdraw';
+
+const BEST_KEY = 'dnftu.best.v1';
+function bests(): Record<string, number> {
+  try {
+    return JSON.parse(localStorage.getItem(BEST_KEY) || '{}');
+  } catch {
+    return {};
+  }
+}
+function saveBest(map: MapId, round: number) {
+  const b = bests();
+  if ((b[map] ?? 0) >= round) return false;
+  b[map] = round;
+  try {
+    localStorage.setItem(BEST_KEY, JSON.stringify(b));
+  } catch {
+    /* ignore */
+  }
+  return true;
+}
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -253,7 +276,7 @@ export class App {
     if (!this.game.active || (prevResult && !r.result)) {
       this.result = null;
       $('results').classList.remove('show');
-      this.game.startMatch(r.mode);
+      this.game.startMatch(r.mode, r.map);
       $('touch-hint').style.display = 'block';
       setTimeout(() => ($('touch-hint').style.display = 'none'), 7000);
     }
@@ -269,6 +292,10 @@ export class App {
     $('modes').addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('[data-mode]') as HTMLElement | null;
       if (b && this.isHost) this.transport?.send('mode', { mode: b.dataset.mode as ModeId });
+    });
+    $('maps').addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('[data-map]') as HTMLElement | null;
+      if (b && this.isHost) this.transport?.send('map', { map: b.dataset.map as MapId });
     });
   }
 
@@ -340,8 +367,9 @@ export class App {
       .map((m) => `<button class="mode ${r.mode === m ? 'sel' : ''}" data-mode="${m}" ${this.isHost ? '' : 'disabled'}><b>${MODES[m].icon} ${MODES[m].name}</b><span>${MODES[m].blurb}</span></button>`)
       .join('');
     $('mode-note').textContent = this.isHost ? '(you pick)' : '(host picks)';
+    this.renderMaps(r.mode, r.map);
     $('b-start').style.display = this.isHost ? '' : 'none';
-    $('b-start').textContent = `▶ Start ${MODES[r.mode].name}`;
+    $('b-start').textContent = r.mode === 'frenzy' ? `▶ Start: ${MAPS[r.map].name}` : `▶ Start ${MODES[r.mode].name}`;
     if (!this.isHost) {
       $('b-leave').textContent = 'Leave';
     }
@@ -357,6 +385,32 @@ export class App {
     } else wait?.remove();
   }
 
+  private previews = new Map<MapId, string>();
+  private preview(m: MapId) {
+    let url = this.previews.get(m);
+    if (!url) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 240;
+      drawMap(c.getContext('2d')!, MAPS[m], 'survival', { size: 240, zones: true, labels: true });
+      url = c.toDataURL();
+      this.previews.set(m, url);
+    }
+    return url;
+  }
+
+  private renderMaps(mode: ModeId, map: MapId) {
+    const box = $('map-pick');
+    box.style.display = mode === 'frenzy' ? '' : 'none';
+    if (mode !== 'frenzy') return;
+    const best = bests();
+    $('maps').innerHTML = MAP_IDS.map((m) => {
+      const d = MAPS[m];
+      return `<button class="mapc ${m === map ? 'sel' : ''}" data-map="${m}" ${this.isHost ? '' : 'disabled'}><img alt="" src="${this.preview(m)}"/><b>${esc(d.name)}</b><span>${esc(d.tagline)}</span><em>${best[m] ? `🏆 Your best: round ${best[m]}` : 'Not played yet'}</em></button>`;
+    }).join('');
+    const d = MAPS[map];
+    $('map-info').innerHTML = `<p>${esc(d.blurb)}</p><ul>${d.tips.map((t) => `<li>${esc(t)}</li>`).join('')}</ul><p class="hint">🔍 Secret: “${esc(d.secret.name)}”. Look for the clue somewhere on the map.</p>`;
+  }
+
   // ------------------------------------------------------------------ results
 
   private showResults(r: GameResult) {
@@ -365,23 +419,31 @@ export class App {
     this.input.releaseLock();
     this.hud.closeShop();
     if (first) (r.win ? sfx.win() : sfx.lose());
+    if (first && r.map && r.round) this.newBest = saveBest(r.map, r.round);
     this.renderResults();
     $('results').classList.add('show');
   }
 
+  private newBest = false;
   private renderResults() {
     const r = this.result!;
     const sheet = document.querySelector('#results .sheet')!;
     sheet.classList.toggle('lose', !r.win);
     $('r-title').textContent = r.title;
-    $('r-lines').innerHTML = r.lines.map((l) => `<div>${esc(l)}</div>`).join('');
+    const mapLine = r.map && r.mode === 'frenzy' ? `<div class="r-map"><img alt="" src="${this.preview(r.map)}"/><div><b>${esc(MAPS[r.map].name)}</b><span>Reached round ${r.round ?? 0}${this.newBest ? ' · 🏆 your new best!' : bests()[r.map] ? ` · your best: ${bests()[r.map]}` : ''}</span></div></div>` : '';
+    $('r-lines').innerHTML = mapLine + r.lines.map((l) => `<div>${esc(l)}</div>`).join('');
     $('r-record').textContent = r.record ? `${r.record.isBest ? '🏆 NEW RECORD! ' : ''}${r.record.label}: ${r.record.value}` : '';
     const showEsc = r.stats.some((s) => s.escaped !== undefined);
-    $('r-stats').innerHTML =
-      `<span class="h">CHIMP</span><span class="h">ELIMS</span><span class="h">REVIVES</span><span class="h">${showEsc ? 'TRAM' : 'DOWNS'}</span>` +
+    const ext = r.stats.some((s) => s.earned !== undefined);
+    const stats = $('r-stats');
+    stats.classList.toggle('ext', ext);
+    stats.innerHTML =
+      `<span class="h">CHIMP</span><span class="h">ELIMS</span>${ext ? '<span class="h">ASSISTS</span>' : ''}<span class="h">REVIVES</span><span class="h">${showEsc ? 'TRAM' : 'DOWNS'}</span>${ext ? '<span class="h">EARNED</span><span class="h">HEALED</span><span class="h">FAVOURITE</span>' : ''}` +
       r.stats
         .map(
-          (s) => `<span class="nm"><i style="background:${BANDANAS[s.bandana]?.color}"></i>${esc(s.name)}</span><span>${s.kills}</span><span>${s.revives}</span><span>${showEsc ? (s.escaped ? '✅' : '❌') : s.downs}</span>`,
+          (s) =>
+            `<span class="nm"><i style="background:${BANDANAS[s.bandana]?.color}"></i>${esc(s.name)}</span><span>${s.kills}</span>${ext ? `<span>${s.assists ?? 0}</span>` : ''}<span>${s.revives}</span><span>${showEsc ? (s.escaped ? '✅' : '❌') : s.downs}</span>` +
+            (ext ? `<span>${s.earned ?? 0}🍌</span><span>${s.healed ?? 0}</span><span>${esc(s.fav ?? '-')}</span>` : ''),
         )
         .join('');
     const host = this.isHost;
@@ -390,19 +452,27 @@ export class App {
       ? `<button class="big" id="r-replay">🔁 Replay ${esc(MODES[mode].name)}</button><button class="ghost" id="r-lobby">🏠 Lobby</button><button class="ghost" id="r-leave">Leave</button>`
       : `<div class="hint" style="flex:2">Waiting for the host to replay or switch modes…</div><button class="ghost" id="r-leave">Leave</button>`;
     $('r-modes-lbl').style.display = host ? '' : 'none';
+    const curMap = this.room?.map ?? r.map ?? 'promenade';
     $('r-modes').innerHTML = host
-      ? (Object.keys(MODES) as ModeId[])
+      ? (mode === 'frenzy'
+          ? MAP_IDS.filter((m) => m !== curMap)
+              .map((m) => `<button class="mode" data-map="${m}"><b>🗺️ Feeding Frenzy: ${esc(MAPS[m].name)}</b><span>${esc(MAPS[m].tagline)}</span></button>`)
+              .join('')
+          : '') +
+        (Object.keys(MODES) as ModeId[])
           .filter((m) => m !== mode)
           .map((m) => `<button class="mode" data-mode="${m}"><b>${MODES[m].icon} Play ${MODES[m].name}</b><span>${MODES[m].blurb}</span></button>`)
           .join('')
       : '';
+    $('r-modes-lbl').textContent = mode === 'frenzy' ? 'OR SWITCH MAP / MODE' : 'OR SWITCH MODE';
     document.getElementById('r-replay')?.addEventListener('click', () => this.transport?.send('replay', {}));
     document.getElementById('r-lobby')?.addEventListener('click', () => this.transport?.send('lobby', {}));
     document.getElementById('r-leave')?.addEventListener('click', () => this.leave());
     $('r-modes').onclick = (e) => {
-      const b = (e.target as HTMLElement).closest('[data-mode]') as HTMLElement | null;
+      const b = (e.target as HTMLElement).closest('[data-mode],[data-map]') as HTMLElement | null;
       if (!b) return;
-      this.transport?.send('mode', { mode: b.dataset.mode as ModeId });
+      if (b.dataset.map) this.transport?.send('map', { map: b.dataset.map as MapId });
+      else this.transport?.send('mode', { mode: b.dataset.mode as ModeId });
       this.transport?.send('replay', {});
     };
   }

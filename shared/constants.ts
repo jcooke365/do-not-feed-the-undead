@@ -37,7 +37,7 @@ export const MODES: Record<ModeId, { name: string; blurb: string; icon: string }
   frenzy: {
     name: 'Feeding Frenzy',
     icon: '🍌',
-    blurb: 'Endless waves. Pick an enclosure to defend. Every third wave brings a twist. Score = waves + team eliminations.',
+    blurb: 'Endless round-based survival. Earn Bucks, chip in to open gates, buy fruit weapons, turn on the power and ripen them. How many rounds can you last?',
   },
   blackout: {
     name: 'Zoo Blackout',
