@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Russian Word a Day</string>
+    <string name="widget_name">Russian word of the day</string>
+    <string name="widget_description">A new Russian word every morning at 06:00</string>
+    <string name="header">Слово дня · Word of the day</string>
+    <string name="level_line">Level %1$d · %2$d learned</string>
+    <string name="skip">Skip</string>
+    <string name="learned">Learned ✓</string>
+    <string name="history">History</string>
+    <string name="next_word_in">✓ Learned! Next word in</string>
+    <string name="add_widget">Add widget to home screen</string>
+    <string name="history_title">Last 7 words</string>
+    <string name="history_empty">Words you learn or skip will show up here.</string>
+    <string name="outcome_learned">Learned</string>
+    <string name="outcome_skipped">Skipped</string>
+    <string name="outcome_missed">Not confirmed</string>
+    <string name="all_done_word">Молодец!</string>
+    <string name="all_done_text">Well done: you have learned all %1$d words.</string>
+    <string name="how_it_works">A new word arrives every day at 06:00. Tap Learned when you know it: the next word will be a little harder, and a countdown shows when it arrives. Tap Skip to swap in a different word now; skipped words come back later.</string>
+</resources>
